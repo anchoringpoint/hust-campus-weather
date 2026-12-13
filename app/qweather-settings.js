@@ -33,6 +33,7 @@ export function setupQweatherSettings(hasLocation, refresh) {
   function showConfig(config) {
     configured = config.configured;
     host.value = config.apiHost;
+    key.placeholder = configured ? '已保存，输入新密钥可更换' : '请输入 API Key';
     state.textContent = configured ? '已保存 API Key。更新配置时请重新填写密钥。'
       : '填写控制台中的 API Host 和 API Key，启用分钟级降水和雨雪提醒。';
   }
