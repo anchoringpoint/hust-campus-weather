@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#edf4fa">
-  <title>华科天气</title>
+  <title>任务栏天气</title>
   <link rel="icon" href="/icon-192.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/style.css">
@@ -13,7 +13,10 @@
 <body>
   <main>
     <header>
-      <div><h1>华中科技大学</h1><p>主校区 · 武汉洪山</p></div>
+      <div class="place-header">
+        <div class="place-title"><h1 id="place-name">任务栏天气</h1><button type="button" id="change-location">更换位置</button></div>
+        <p id="place-region"></p>
+      </div>
       <div id="current" aria-live="polite"></div>
     </header>
     <section id="nearby-precipitation" class="nearby-precipitation" aria-labelledby="precipitation-title" hidden>
@@ -23,7 +26,7 @@
       </div>
       <div id="precipitation-details" aria-live="polite">正在获取分钟级预报…</div>
     </section>
-    <p id="status" role="status">正在获取洪山天气…</p>
+    <p id="status" role="status">正在载入位置…</p>
     <section id="hourly" hidden>
       <div class="section-title">
         <h2>未来 24 小时</h2>
@@ -50,7 +53,29 @@
       <output id="day-detail" aria-live="polite"></output>
       <p id="days-status" role="status"></p>
     </section>
-    <footer>中国天气网 · 洪山 <span>30.51°N  114.41°E</span></footer>
+    <footer>中国天气网 <span id="place-coordinates"></span></footer>
   </main>
+  <dialog id="location-picker" aria-labelledby="location-heading">
+    <div class="location-heading"><h2 id="location-heading">选择城市或区县</h2><button id="close-location" type="button" aria-label="关闭">×</button></div>
+    <form id="location-search">
+      <label for="location-query">地名</label>
+      <input type="search" id="location-query" required maxlength="50" placeholder="例如 北京、深圳、浦东">
+      <button type="submit">搜索</button>
+    </form>
+    <ul id="location-results" aria-label="位置搜索结果"></ul>
+    <form id="location-choice">
+      <p id="picked-location"></p>
+      <details>
+        <summary>经纬度（可选）</summary>
+        <p>启用和风天气时会尝试匹配区县中心。也可填写具体位置的坐标。</p>
+        <div class="coordinates-input">
+          <label>经度<input id="location-longitude" type="number" step="any" min="-180" max="180"></label>
+          <label>纬度<input id="location-latitude" type="number" step="any" min="-90" max="90"></label>
+        </div>
+      </details>
+      <p id="location-status" role="status"></p>
+      <button type="submit" id="apply-location" disabled>使用此位置</button>
+    </form>
+  </dialog>
 </body>
 </html>

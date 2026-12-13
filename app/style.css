@@ -23,6 +23,18 @@ h1 { font-size: 24px; letter-spacing: -.02em; }
 h2 { font-size: 16px; }
 header p, footer, output, .legend, #status { font-size: 12px; line-height: 1.5; }
 header p, .observation { color: #d6e7f8; }
+.place-header { min-width: 0; }
+.place-title { display: flex; gap: 8px; align-items: center; }
+.place-title h1 { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#change-location {
+  flex-shrink: 0;
+  padding: 4px 7px;
+  border: 1px solid #bfd9f29c;
+  color: #fff;
+  background: #ffffff24;
+  border-radius: 6px;
+  cursor: pointer;
+}
 #current { white-space: nowrap; text-align: right; }
 .live-reading { display: flex; align-items: center; gap: 5px; }
 .live-reading strong { font-size: 24px; font-weight: 650; line-height: 1.2; }
@@ -174,6 +186,43 @@ output { display: block; margin-top: 5px; text-align: center; min-height: 18px; 
 footer { margin: 11px 3px 0; color: var(--muted); }
 #status { margin: 11px 4px 0; color: var(--muted); }
 #status:empty { display: none; }
+#location-picker {
+  width: min(440px, calc(100% - 28px));
+  max-height: calc(100% - 30px);
+  border: 1px solid #c4d9e8;
+  border-radius: 12px;
+  padding: 16px;
+  color: #142f44;
+  background: #f8fbfe;
+}
+#location-picker::backdrop { background: #18304a75; }
+.location-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+#location-picker button {
+  padding: 5px 8px;
+  border: 1px solid #c8daeb;
+  border-radius: 6px;
+  color: #153959;
+  background: #e9f2fa;
+  cursor: pointer;
+}
+#location-picker button:disabled { opacity: .55; cursor: default; }
+#location-picker input {
+  min-width: 0;
+  border: 1px solid #a9c4da;
+  border-radius: 6px;
+  padding: 6px;
+  color: #16354f;
+  font: inherit;
+}
+#location-search { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; }
+#location-results { padding: 0; max-height: 165px; overflow: auto; list-style: none; }
+#location-results button { width: 100%; text-align: left; margin-bottom: 4px; }
+#location-results button[aria-pressed="true"] { background: #cce4f9; border-color: #588ab9; }
+#location-choice { display: grid; gap: 8px; }
+#location-choice details, #location-status { font-size: 12px; color: var(--muted); }
+#location-choice details p { padding-block: 5px; }
+.coordinates-input { display: flex; gap: 8px; }
+.coordinates-input label { display: grid; flex: 1; gap: 3px; min-width: 0; }
 @media (max-width: 430px) {
   main { padding: 10px; }
   h1 { font-size: 20px; }

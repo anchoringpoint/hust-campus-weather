@@ -5,6 +5,7 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPrecipitation } from './precipitation.mjs';
+import { readLocation, saveLocation, searchLocations } from './location.mjs';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const address = '127.0.0.1';
@@ -15,8 +16,6 @@ const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, proces
   .map(base => join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))
   .find(existsSync);
 const profile = join(directory, 'weather-profile');
-const cachePath = join(directory, 'forecast.json');
-const city = '101200113';
 const dayMs = 86400000;
 const dayBatches = new Map([[7, 15], [15, 22], [22, 30]]);
 const calendarMonths = new Map();
@@ -32,6 +31,7 @@ const routes = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/chart.js', ['chart.js', 'text/javascript; charset=utf-8']],
+  ['/location-picker.js', ['location-picker.js', 'text/javascript; charset=utf-8']],
   ['/weather-icons.js', ['weather-icons.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/icon-192.png', ['icon-192.png', 'image/png']],
@@ -113,8 +113,9 @@ function parseDays(html, now) {
   return days;
 }
 
-function calendarMonth(month) {
-  const existing = calendarMonths.get(month);
+function calendarMonth(city, month) {
+  const key = `${city}/${month}`;
+  const existing = calendarMonths.get(key);
   if (existing && Date.now() - existing.at < 5 * 60000) return existing.rows;
   const year = month.slice(0, 4);
   const rows = download(`https://d1.weather.com.cn/calendarFromMon/${year}/${city}_${month}.html`)
@@ -127,25 +128,19 @@ function calendarMonth(month) {
         .map(row => [row.date, row]));
     })
     .catch(error => {
-      if (calendarMonths.get(month)?.rows === rows) calendarMonths.delete(month);
+      if (calendarMonths.get(key)?.rows === rows) calendarMonths.delete(key);
       throw error;
     });
-  calendarMonths.set(month, { at: Date.now(), rows });
+  calendarMonths.set(key, { at: Date.now(), rows });
   return rows;
 }
 
-async function moreDays(parameters, now) {
-  const date = parameters.get('date');
-  const after = Number(parameters.get('after'));
-  const through = dayBatches.get(after);
-  const accepted = [now, now - dayMs].map(value => chinaTime.format(value).slice(0, 10));
-  if (!through || !accepted.includes(date)) return null;
-
+async function calendarDays(city, date, after, through) {
   const start = Date.parse(`${date}T00:00:00Z`);
   const dates = Array.from({ length: through - after }, (_, index) =>
     new Date(start + (after + index) * dayMs).toISOString().slice(0, 10));
   const months = [...new Set(dates.map(day => day.slice(0, 7).replace('-', '')))];
-  const calendars = new Map(await Promise.all(months.map(async month => [month, await calendarMonth(month)])));
+  const calendars = new Map(await Promise.all(months.map(async month => [month, await calendarMonth(city, month)])));
   const number = value => typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : null;
   const code = value => typeof value === 'string' && /^\d{2,3}$/.test(value) ? value : null;
   const days = dates.map(day => {
@@ -163,10 +158,20 @@ async function moreDays(parameters, now) {
   return days;
 }
 
-async function updateForecast() {
+async function moreDays(city, parameters, now) {
+  const date = parameters.get('date');
+  const after = Number(parameters.get('after'));
+  const through = dayBatches.get(after);
+  const accepted = [now, now - dayMs].map(value => chinaTime.format(value).slice(0, 10));
+  return through && accepted.includes(date) ? calendarDays(city, date, after, through) : null;
+}
+
+async function updateForecast(city) {
   const now = Date.now();
+  const today = chinaTime.format(now).slice(0, 10);
+  const cachePath = join(directory, `forecast-${city}.json`);
   const cached = await readFile(cachePath, 'utf8').then(JSON.parse).catch(() => null);
-  const valid = cached?.version === 2 && cached.hours?.length === 24 && cached.days?.length === 7;
+  const valid = cached?.version === 3 && cached.hours?.length === 24 && [7, 15].includes(cached.days?.length);
   const sameHour = valid && cached.hours[0].time === Math.ceil(now / 3600000) * 3600000;
   if (sameHour && now - cached.fetched < 5 * 60000) return cached;
 
@@ -174,7 +179,8 @@ async function updateForecast() {
   const [hourly, daily, realtime] = await Promise.allSettled([
     download(`https://www.weather.com.cn/weather1dn/${city}.shtml`)
       .then(html => ({ hours: parseHours(html, now), sunTimes: parseSunTimes(html, now) })),
-    download(`https://www.weather.com.cn/weather/${city}.shtml`).then(html => parseDays(html, now)),
+    calendarDays(city, today, 0, 15).catch(() =>
+      download(`https://www.weather.com.cn/weather/${city}.shtml`).then(html => parseDays(html, now))),
     download(`https://d1.weather.com.cn/sk_2d/${city}.html?_=${stamp}`).then(raw => {
       const current = JSON.parse(raw.slice(raw.indexOf('{')));
       if (current.city !== city) throw new Error('实况城市有误');
@@ -184,7 +190,7 @@ async function updateForecast() {
   ]);
   if (daily.status === 'fulfilled') {
     const timeline = hourly.status === 'fulfilled' ? hourly.value : { hours: hourSlots(now), sunTimes: [] };
-    const forecast = { version: 2, fetched: now, ...timeline, days: daily.value,
+    const forecast = { version: 3, fetched: now, ...timeline, days: daily.value,
       current: realtime.status === 'fulfilled' ? realtime.value : null };
     const temporary = `${cachePath}.${process.pid}.tmp`;
     await writeFile(temporary, JSON.stringify(forecast));
@@ -195,62 +201,76 @@ async function updateForecast() {
   throw new Error([hourly, daily].filter(r => r.status === 'rejected').map(r => r.reason.message).join(' · '));
 }
 
-async function openingForecast() {
-  const now = Date.now();
-  const today = chinaTime.format(now).slice(0, 10);
-  const [weather, extra] = await Promise.all([
-    updateForecast(),
-    moreDays(new URLSearchParams({ date: today, after: 7 }), now).catch(() => []),
-  ]);
-  if (weather.days[0].date !== today || !extra?.length) return weather;
-  return { ...weather, days: [...weather.days, ...extra] };
-}
-
 const mode = process.argv[2];
 if (mode === '--data') {
-  console.log(JSON.stringify(await openingForecast()));
+  const location = await readLocation();
+  if (!location) throw new Error('请先选择位置');
+  console.log(JSON.stringify(await updateForecast(location.id)));
   process.exit(0);
 }
 
-let pending;
+const pending = new Map();
+const forecastPaths = ['/forecast', '/forecast/days', '/precipitation'];
+function sendJson(response, status, value) {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  response.end(JSON.stringify(value));
+}
+
+async function locationInput(request) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 4096) throw new Error('位置请求过大');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
 const server = createServer(async (request, response) => {
-  const path = request.url;
-  if (request.headers.host !== `${address}:${port}` || request.method !== 'GET') {
+  if (request.headers.host !== `${address}:${port}`) {
     response.writeHead(400).end();
     return;
   }
-  const route = routes.get(path);
-  const extension = path.startsWith('/forecast/days?');
-  if (!route && path !== '/forecast' && path !== '/precipitation' && !extension) {
-    response.writeHead(404).end();
-    return;
-  }
   try {
-    if (extension) {
-      const days = await moreDays(new URLSearchParams(path.slice('/forecast/days?'.length)), Date.now());
-      response.writeHead(days ? 200 : 400, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      response.end(JSON.stringify(days ?? { error: '请重新打开小窗以获取最新日期' }));
-      return;
+    const { pathname, searchParams } = new URL(request.url, origin);
+    if (pathname === '/location' && request.method === 'POST') {
+      if (request.headers.origin !== origin || request.headers['content-type'] !== 'application/json') {
+        return sendJson(response, 403, { error: '不允许从其他页面修改位置' });
+      }
+      return sendJson(response, 200, await saveLocation(await locationInput(request)));
     }
-    if (path === '/precipitation') {
-      const precipitation = await getPrecipitation();
-      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      response.end(JSON.stringify(precipitation));
-      return;
+    if (request.method !== 'GET') return response.writeHead(405).end();
+    if (pathname === '/locations') {
+      return sendJson(response, 200, await searchLocations(searchParams.get('q')?.trim()));
     }
-    if (path === '/forecast') {
-      const weather = await (pending ??= openingForecast().finally(() => { pending = undefined; }));
-      response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-      response.end(JSON.stringify(weather));
-      return;
+    if (pathname === '/location') return sendJson(response, 200, await readLocation());
+    if (forecastPaths.includes(pathname)) {
+      const location = await readLocation();
+      if (!location) return sendJson(response, 409, { error: '请先选择位置' });
+      if (searchParams.has('city') && searchParams.get('city') !== location.id) {
+        return sendJson(response, 409, { error: '位置已切换，请重新打开预报' });
+      }
+      if (pathname === '/forecast/days') {
+        const days = await moreDays(location.id, searchParams, Date.now());
+        return sendJson(response, days ? 200 : 400, days ?? { error: '预报日期暂不可用' });
+      }
+      if (pathname === '/precipitation') return sendJson(response, 200, await getPrecipitation(location));
+      if (!pending.has(location.id)) {
+        pending.set(location.id, updateForecast(location.id).finally(() => pending.delete(location.id)));
+      }
+      return sendJson(response, 200, await pending.get(location.id));
     }
+    const route = routes.get(pathname);
+    if (!route) return response.writeHead(404).end();
     const [file, type] = route;
     response.writeHead(200, { 'Content-Type': type, 'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'self'; base-uri 'none'; frame-ancestors 'none'" });
     response.end(await readFile(join(directory, file)));
   } catch (error) {
-    if (!response.headersSent) response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
-    response.end(JSON.stringify({ error: path === '/precipitation' ? '和风天气分钟预报暂不可用' : error.message }));
+    if (response.headersSent) return response.end();
+    const message = request.url.startsWith('/precipitation') ? '和风天气分钟预报暂不可用' : error.message;
+    return sendJson(response, 503, { error: message });
   }
 });
 

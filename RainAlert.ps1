@@ -11,12 +11,27 @@ $culture = [Globalization.CultureInfo]::InvariantCulture
 $utf8 = [Text.UTF8Encoding]::new($false)
 $newLine = [Environment]::NewLine
 $chinaZone = [TimeZoneInfo]::FindSystemTimeZoneById('China Standard Time')
-$title = '华科(洪山) 雨雪提醒'
-$location = 'location=114.41,30.51&lang=zh'
+$title = '雨雪提醒'
 $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
 $now = [DateTimeOffset]::UtcNow
-$stateName = if ($ForceTest) { 'hust_rain_alert_test_state.json' } else { 'hust_rain_alert_state.json' }
-$statePath = Join-Path $PSScriptRoot $stateName
+$placePath = Join-Path $PSScriptRoot 'location.json'
+
+function Read-SelectedPlace {
+    if (![IO.File]::Exists($placePath)) { return $null }
+    $place = [IO.File]::ReadAllText($placePath, $utf8) | ConvertFrom-Json
+    if ($place.id -notmatch '^101\d{6}$' -or [string]::IsNullOrWhiteSpace($place.name)) { throw '天气位置无效' }
+    return $place
+}
+
+function Format-Point($Longitude, $Latitude) {
+    [double]$lon = 0
+    [double]$lat = 0
+    if ([double]::TryParse([string]$Longitude, [Globalization.NumberStyles]::Float, $culture, [ref]$lon) -and
+        [double]::TryParse([string]$Latitude, [Globalization.NumberStyles]::Float, $culture, [ref]$lat) -and
+        [Math]::Abs($lon) -le 180 -and [Math]::Abs($lat) -le 90) {
+        return $lon.ToString('0.00', $culture) + ',' + $lat.ToString('0.00', $culture)
+    }
+}
 
 function Convert-Time([string]$Text) {
     $time = [DateTimeOffset]::MinValue
@@ -64,9 +79,9 @@ function Write-State([string]$Path, [System.Collections.IDictionary]$State) {
     }
 }
 
-function Get-Weather([string]$ApiHost, [string]$Route, [string]$ApiKey) {
+function Get-Weather([string]$ApiHost, [string]$Route, [string]$ApiKey, [string]$Query) {
     $responsePath = [IO.Path]::GetTempFileName()
-    $url = 'https://' + $ApiHost + $Route + '?' + $location
+    $url = 'https://' + $ApiHost + $Route + '?' + $Query
     try {
         $curlArgs = @('-q', '-s', '--compressed', '--connect-timeout', '6', '--max-time', '12',
             '--header', '@-', '--output', $responsePath, '--write-out', '%{http_code}', $url)
@@ -228,6 +243,21 @@ function Get-TestForecast([string]$Scenario, [DateTimeOffset]$Now) {
 
 $lock = $null
 try {
+    $place = $null
+    $point = $null
+    $stateName = 'hust_rain_alert_test_state.json'
+    if (!$ForceTest) {
+        $place = Read-SelectedPlace
+        if (!$place) {
+            if ($DryRun) { Write-Output '请先在天气小窗选择位置' }
+            exit 0
+        }
+        $point = Format-Point $place.longitude $place.latitude
+        $stateName = "hust_rain_alert_$($place.id)_$point" + '_state.json'
+        $title = "$($place.name) 雨雪提醒"
+        if ($title.Length -gt 63) { $title = $title.Substring(0, 63) }
+    }
+    $statePath = Join-Path $PSScriptRoot $stateName
     if (!$DryRun) {
         try { $lock = [IO.File]::Open("$statePath.lock", 'OpenOrCreate', 'ReadWrite', 'None') }
         catch [IO.IOException] {
@@ -247,9 +277,17 @@ try {
         $key = ([string]$settings.apiKey).Trim()
         if ($apiHost -notmatch '^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+qweatherapi\.com$' -or
             $key -cnotmatch '^[A-Za-z0-9_-]{16,128}$') { throw '请通过 Install.cmd 配置有效的和风天气 API Host 和密钥' }
-        try { $hourlyData = Get-Weather $apiHost '/v7/weather/24h' $key }
+        if (!$point) {
+            $lookup = Get-Weather $apiHost '/geo/v2/city/lookup' $key "location=$($place.id)&range=cn&lang=zh"
+            $expectedName = $place.name -replace '[市县区旗]$', ''
+            $matched = $lookup.location | Where-Object { $_.id -eq $place.id -and ($_.name -replace '[市县区旗]$', '') -eq $expectedName } | Select-Object -First 1
+            if ($matched) { $point = Format-Point $matched.lon $matched.lat }
+            if (!$point) { throw '当前城市缺少坐标，请在天气小窗补充经纬度' }
+        }
+        $query = "location=$point&lang=zh"
+        try { $hourlyData = Get-Weather $apiHost '/v7/weather/24h' $key $query }
         catch { $problems.Add("逐小时预报：$($_.Exception.Message)") }
-        try { $minuteData = Get-Weather $apiHost '/v7/minutely/5m' $key }
+        try { $minuteData = Get-Weather $apiHost '/v7/minutely/5m' $key $query }
         catch { $problems.Add("分钟预报：$($_.Exception.Message)") }
     }
     $hourNotice = $null
@@ -266,6 +304,10 @@ try {
     $posted = $false
     $bannerShown = $false
     if (!$DryRun -and $sections.Count) {
+        if (!$ForceTest) {
+            $latest = Read-SelectedPlace
+            if ($latest.id -ne $place.id -or $latest.longitude -ne $place.longitude -or $latest.latitude -ne $place.latitude) { exit 0 }
+        }
         $body = ($sections -join ($newLine * 2)) + $newLine + '来源：和风天气'
         if ($ForceTest) { $body = "测试通知$newLine$body" }
         $bannerShown = Show-WeatherNotice $title $body

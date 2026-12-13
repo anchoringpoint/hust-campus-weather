@@ -1,9 +1,7 @@
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { coordinates, lookupCoordinates, qweatherConfig } from './location.mjs';
 
 const step = 5 * 60 * 1000;
 const horizon = 24 * step;
-const configPath = fileURLToPath(new URL('../qweather.json', import.meta.url));
 
 export function precipitationWindows(report, now) {
   if (String(report?.code) !== '200' || !Array.isArray(report.minutely)) {
@@ -51,39 +49,41 @@ export function precipitationWindows(report, now) {
   };
 }
 
-let cached;
-let pending;
+const cached = new Map();
+const pending = new Map();
 
-async function downloadPrecipitation() {
-  const raw = await readFile(configPath, 'utf8').catch(error => {
-    if (error.code === 'ENOENT') return null;
-    throw error;
-  });
-  if (raw === null) return null;
-  const { apiHost, apiKey } = JSON.parse(raw.replace(/^\uFEFF/, ''));
-  const key = typeof apiKey === 'string' ? apiKey.trim() : '';
-  const host = typeof apiHost === 'string' ? apiHost.trim() : '';
-  if (!/^[A-Za-z0-9_-]{16,128}$/.test(key) ||
-      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+qweatherapi\.com$/i.test(host)) {
-    throw new Error('和风天气凭据无效');
-  }
-  const endpoint = `https://${host}/v7/minutely/5m?location=114.41,30.51&lang=zh`;
+async function downloadPrecipitation(location) {
+  const credentials = await qweatherConfig();
+  if (!credentials) return { configured: false };
+  const point = coordinates(location.longitude, location.latitude) ??
+    await lookupCoordinates(location, credentials).catch(() => null);
+  if (!point) return { needsCoordinates: true };
+  const endpoint = `https://${credentials.apiHost}/v7/minutely/5m?location=${point.longitude},${point.latitude}&lang=zh`;
   const response = await fetch(endpoint, {
-    headers: { 'X-QW-Api-Key': key },
+    headers: { 'X-QW-Api-Key': credentials.apiKey },
     redirect: 'error',
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new Error('和风天气分钟预报请求失败');
-  return response.json();
+  return { report: await response.json() };
 }
 
-export async function getPrecipitation() {
-  if (!cached || Date.now() - cached.at >= step) {
-    pending ??= downloadPrecipitation()
-      .then(report => { cached = { report, at: Date.now() }; })
-      .finally(() => { pending = undefined; });
-    await pending;
+export async function getPrecipitation(location) {
+  const key = [location.id, location.longitude, location.latitude].join(':');
+  let item = cached.get(key);
+  if (!item || Date.now() - item.at >= step) {
+    if (!pending.has(key)) {
+      pending.set(key, downloadPrecipitation(location)
+        .then(result => {
+          const next = { ...result, at: Date.now() };
+          cached.set(key, next);
+          return next;
+        })
+        .finally(() => pending.delete(key)));
+    }
+    item = await pending.get(key);
   }
-  if (cached.report === null) return { configured: false };
-  return precipitationWindows(cached.report, Date.now());
+  if (item.configured === false) return { configured: false };
+  if (item.needsCoordinates) return { needsCoordinates: true };
+  return precipitationWindows(item.report, Date.now());
 }

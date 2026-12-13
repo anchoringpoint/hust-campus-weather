@@ -126,7 +126,7 @@ int findTooltip(Window candidate, SignedWord) {
 }
 
 void showForecast(Window owner) {
-    auto window = FindWindowW(L"Chrome_WidgetWin_1", L"华科天气");
+    auto window = FindWindowW(L"Chrome_WidgetWin_1", L"任务栏天气");
     if (window) {
         if (IsIconic(window)) ShowWindow(window, 9);
         SetForegroundWindow(window);

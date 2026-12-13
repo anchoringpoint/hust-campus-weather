@@ -1,4 +1,5 @@
 import { dailyIcon, weatherIcon, weatherName } from './weather-icons.js';
+import { setupLocationPicker } from './location-picker.js';
 
 const element = id => document.getElementById(id);
 const clock = new Intl.DateTimeFormat('zh-CN', {
@@ -280,16 +281,21 @@ function precipitationText({ start, end, types }, now, through) {
   return `${startText} · ${endText}`;
 }
 
-async function loadPrecipitation() {
+async function loadPrecipitation(place) {
   const details = element('precipitation-details');
   const source = element('precipitation-source');
   const section = element('nearby-precipitation');
   try {
-    const response = await fetch('/precipitation');
+    const response = await fetch('/precipitation?' + new URLSearchParams({ city: place.id }));
     if (!response.ok) throw new Error();
-    const { configured, events, through, updated } = await response.json();
+    const { configured, needsCoordinates, events, through, updated } = await response.json();
     if (configured === false) { section.hidden = true; return; }
     section.hidden = false;
+    if (needsCoordinates) {
+      details.textContent = '此位置暂无经纬度，可在更换位置时填写。';
+      source.textContent = '和风天气';
+      return;
+    }
     const now = Date.now();
     const active = events.filter(event => event.end === null || event.end > now);
     const lines = active.length ? active.map(event => precipitationText(event, now, through))
@@ -303,8 +309,8 @@ async function loadPrecipitation() {
   }
 }
 
-async function load() {
-  const response = await fetch('/forecast');
+async function load(place) {
+  const response = await fetch('/forecast?' + new URLSearchParams({ city: place.id }));
   const forecast = await response.json();
   if (!response.ok) throw new Error(forecast.error ?? '暂时无法获取预报');
   const { days, current, stale, fetched, sunTimes } = forecast;
@@ -338,7 +344,7 @@ async function load() {
     extension: {
       title: element('days-title'), status: element('days-status'),
       async load(after) {
-        const response = await fetch('/forecast/days?' + new URLSearchParams({ date: days[0].date, after }));
+        const response = await fetch('/forecast/days?' + new URLSearchParams({ city: place.id, date: days[0].date, after }));
         if (!response.ok) throw new Error('后续日期加载失败');
         return (await response.json()).map(withWeekday);
       },
@@ -346,6 +352,24 @@ async function load() {
   });
 }
 
-load().catch(error => { element('status').textContent = `暂时无法获取洪山预报。 ${error.message}`; });
-loadPrecipitation();
-setInterval(loadPrecipitation, 5 * 60 * 1000);
+async function start() {
+  const response = await fetch('/location');
+  if (!response.ok) throw new Error('无法读取位置');
+  const place = await response.json();
+  setupLocationPicker(place);
+  if (!place) {
+    element('status').textContent = '请选择城市或区县。';
+    return;
+  }
+  element('place-name').textContent = place.name;
+  element('place-region').textContent = place.region;
+  if (place.longitude !== null && place.latitude !== null) {
+    element('place-coordinates').textContent = `${place.longitude}°, ${place.latitude}°`;
+  }
+  element('status').textContent = '正在获取天气预报…';
+  loadPrecipitation(place);
+  setInterval(() => loadPrecipitation(place), 5 * 60 * 1000);
+  await load(place);
+}
+
+start().catch(error => { element('status').textContent = `暂时无法获取预报。 ${error.message}`; });

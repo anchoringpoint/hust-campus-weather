@@ -20,6 +20,7 @@ $marker = Join-Path $root '.hust-campus-weather'
 $taskName = 'HustCampusWeather-RainAlert'
 $utf8 = [Text.UTF8Encoding]::new($true)
 $powerShellExe = Join-Path $env:windir 'System32\WindowsPowerShell\v1.0\powershell.exe'
+. (Join-Path $PSScriptRoot 'NativeMonitor.ps1')
 
 function Get-Package($Package, [string]$Bundled, [string]$Scratch) {
     $candidate = Join-Path $Bundled $Package.name
@@ -98,7 +99,9 @@ function Install-Files {
         Copy-Item -LiteralPath (Join-Path $scratch 'weather\WeatherPro.dll') -Destination $vendor
         Copy-Item -LiteralPath $bridge -Destination $plugins
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'app') -Destination $stage -Recurse
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'RainAlert.ps1') -Destination $stage
+        foreach ($script in 'RainAlert.ps1','Apply-Location.ps1','NativeMonitor.ps1') {
+            Copy-Item -LiteralPath (Join-Path $PSScriptRoot $script) -Destination $stage
+        }
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'bridge\TrafficMonitor-LICENSE.txt'),(Join-Path $PSScriptRoot 'bridge\WeatherPro-LICENSE.txt') -Destination $stage
         @'
 [config]
@@ -124,10 +127,10 @@ avoid_overlap_with_widgets = true
 '@ | Set-Content -LiteralPath (Join-Path $stage 'config.ini') -Encoding ascii
         $weatherConfig = @'
 [weatherpro]
-location_id = 101200113
-location_name = 洪山
-loc_longitude = 114.41
-loc_latitude = 30.51
+location_id =
+location_name =
+loc_longitude =
+loc_latitude =
 api_type = api_weather.com.cn
 auto_locating = false
 time_slot = realtime
@@ -149,14 +152,54 @@ icon_style = blue
 node = $node
 arguments = -- "$entry"
 "@ | Set-Content -LiteralPath (Join-Path $plugins 'campus-weather.ini') -Encoding Unicode
-        Set-Content -LiteralPath (Join-Path $stage '.hust-campus-weather') -Value 'hust-campus-weather/1' -Encoding ascii
-        foreach ($file in 'TrafficMonitor.exe','RainAlert.ps1','plugins\CampusWeather.dll','plugins\vendor\WeatherPro.dll','runtime\node.exe') {
+        Set-Content -LiteralPath (Join-Path $stage '.hust-campus-weather') -Value 'hust-campus-weather/2' -Encoding ascii
+        foreach ($file in 'TrafficMonitor.exe','RainAlert.ps1','Apply-Location.ps1','NativeMonitor.ps1','plugins\CampusWeather.dll','plugins\vendor\WeatherPro.dll','runtime\node.exe') {
             Unblock-File -LiteralPath (Join-Path $stage $file)
         }
         [IO.Directory]::Move($stage, $root)
     } finally {
         Remove-SetupFolder $stage $parent
         Remove-SetupFolder $scratch $parent
+    }
+}
+
+function Upgrade-Files {
+    $node = Join-Path $root 'runtime\node.exe'
+    if (Get-Process node -ErrorAction SilentlyContinue | Where-Object Path -eq $node) {
+        throw '请先关闭任务栏天气小窗，再运行安装程序。'
+    }
+    $bridge = Join-Path $PSScriptRoot 'bridge\CampusWeather.dll'
+    if ((Get-FileHash -LiteralPath $bridge -Algorithm SHA256).Hash -ne $manifest.bridgeSha256) {
+        throw '任务栏联动模块的 SHA-256 校验失败'
+    }
+    $files = [ordered]@{
+        'plugins\CampusWeather.dll' = $bridge
+        'RainAlert.ps1' = Join-Path $PSScriptRoot 'RainAlert.ps1'
+        'Apply-Location.ps1' = Join-Path $PSScriptRoot 'Apply-Location.ps1'
+        'NativeMonitor.ps1' = Join-Path $PSScriptRoot 'NativeMonitor.ps1'
+    }
+    foreach ($name in 'index.html','style.css','chart.js','weather-icons.js','manifest.webmanifest','precipitation.mjs','server.mjs','location.mjs','location-picker.js') {
+        $files.Add("app\$name", (Join-Path $PSScriptRoot "app\$name"))
+    }
+    $bak = @{}
+    $restart = Stop-NativeWeatherMonitor $root
+    try {
+        Import-LegacyWeatherLocation $root
+        foreach ($file in $files.Keys) {
+            $destination = Join-Path $root $file
+            $bak[$destination] = if ([IO.File]::Exists($destination)) { [IO.File]::ReadAllBytes($destination) }
+            Copy-Item -LiteralPath $files[$file] -Destination $destination -Force
+            Unblock-File -LiteralPath $destination
+        }
+        Set-Content -LiteralPath $marker -Value 'hust-campus-weather/2' -Encoding ascii
+    } catch {
+        foreach ($destination in $bak.Keys) {
+            if ($null -eq $bak[$destination]) { [IO.File]::Delete($destination) }
+            else { [IO.File]::WriteAllBytes($destination, [byte[]]$bak[$destination]) }
+        }
+        throw
+    } finally {
+        if ($restart) { Start-NativeWeatherMonitor $root }
     }
 }
 
@@ -207,7 +250,7 @@ function Register-RainAlert {
     $directory = [Security.SecurityElement]::Escape($root)
     $xml = @"
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>华科主校区雨雪预报提醒</Description></RegistrationInfo>
+  <RegistrationInfo><Description>所选位置的雨雪预报提醒</Description></RegistrationInfo>
   <Triggers>
     <LogonTrigger><UserId>$sid</UserId></LogonTrigger>
     <TimeTrigger>
@@ -239,12 +282,13 @@ try {
         throw '本安装包支持 Windows 11 x64，请从 64 位 Windows PowerShell 运行。'
     }
     if (Test-Path -LiteralPath $root) {
-        if (!(Test-Path -LiteralPath $marker -PathType Leaf) -or
-            (Get-Content -LiteralPath $marker -Raw).Trim() -ne 'hust-campus-weather/1' -or !(Test-Path -LiteralPath $exe)) {
+        $current = if (Test-Path -LiteralPath $marker -PathType Leaf) { (Get-Content $marker -Raw).Trim() } else { '' }
+        if ($current -notin 'hust-campus-weather/1','hust-campus-weather/2' -or !(Test-Path -LiteralPath $exe)) {
             throw '安装目录已有其他内容，请使用一个新的安装目录。'
         }
+        if ($current -eq 'hust-campus-weather/1') { Upgrade-Files }
     } else {
-        Write-Host '正在安装华科天气…'
+        Write-Host '正在安装任务栏天气…'
         Install-Files
     }
     if (!$SkipQWeather) { Configure-QWeather $QWeatherHost }
@@ -260,9 +304,13 @@ try {
         if (Test-Path -LiteralPath $appConfig -PathType Leaf) { Register-RainAlert }
     }
     if (!$NoLaunch -and !$otherMonitor -and !(Get-Process TrafficMonitor -ErrorAction SilentlyContinue)) {
-        Start-Process -FilePath $exe -WorkingDirectory $root -WindowStyle Hidden
+        Start-NativeWeatherMonitor $root
     }
-    Write-Host "华科天气已安装到 $root"
+    if (!$NoLaunch -and !(Test-Path -LiteralPath (Join-Path $root 'location.json'))) {
+        $entry = Join-Path $root 'app\server.mjs'
+        Start-Process -FilePath (Join-Path $root 'runtime\node.exe') -ArgumentList ('"{0}"' -f $entry) -WorkingDirectory $root -WindowStyle Hidden
+    }
+    Write-Host "任务栏天气已安装到 $root"
 } catch {
     [Console]::Error.WriteLine($_.Exception.Message)
     exit 1

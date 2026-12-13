@@ -2,8 +2,11 @@
 /dist/
 /app/weather-profile/
 /app/forecast.json
+/app/forecast-*.json*
 /bridge/.build/
 qweather.json
+location.json
+location.json.*.tmp
 hust_rain_alert*_state.json*
 .qweather-*.tmp
 *.obj
