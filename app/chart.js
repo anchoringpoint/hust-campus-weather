@@ -25,17 +25,19 @@ function nightAt(time, sunTimes) {
   return sunTimes[0]?.kind === 'sunrise';
 }
 
-function timeline(forecast) {
-  const { current, fetched, hours, sunTimes, stale } = forecast;
-  const upcoming = hours.map(row => ({ ...row, kind: 'hour', night: nightAt(row.time, sunTimes) }));
-  const from = stale ? upcoming[0].time : fetched;
-  const events = sunTimes.filter(event => event.time >= from && event.time <= upcoming.at(-1).time);
+function timeline({ hours, sunTimes }, reading) {
+  const now = Date.now();
+  const upcoming = hours.map(row => ({ ...row, kind: 'hour', night: row.night ?? nightAt(row.time, sunTimes) }));
+  const events = sunTimes.filter(event => event.time >= now && event.time <= upcoming.at(-1).time);
   const points = [...upcoming, ...events].sort((a, b) => a.time - b.time);
-  if (current && !stale && Number.isFinite(current.temp)) {
-    points.unshift({ ...current, kind: 'now', time: fetched, night: nightAt(fetched, sunTimes) });
+  if (reading?.current) {
+    points.unshift({ ...reading.current, kind: 'now', time: reading.fetched,
+      night: nightAt(reading.fetched, sunTimes), cached: reading.cached });
   }
   return points;
 }
+
+const hourLabel = row => row.kind === 'now' ? (row.cached ? '最近实况' : '现在') : clock.format(row.time);
 
 function hourlyColumn(row, column) {
   const annotations = document.createElement('span');
@@ -49,7 +51,7 @@ function hourlyColumn(row, column) {
     const name = row.weather ?? weatherName(row.code);
     annotations.append(weatherIcon(row.code, row), paragraph('weather-label', name));
   }
-  annotations.append(paragraph('time-label', row.kind === 'now' ? '现在' : clock.format(row.time)));
+  annotations.append(paragraph('time-label', hourLabel(row)));
   column.append(annotations);
 }
 
@@ -169,7 +171,7 @@ function forecastStrip(view, rows, config) {
     extension.status.textContent = '正在加载后续日期…';
     scrollState();
     try {
-      const more = await extension.load(rows.length);
+      const more = (await extension.load(rows.length)).filter(row => row.date > rows.at(-1).date);
       const start = rows.length;
       rows.push(...more);
       columns.push(...more.map((row, index) => createColumn(row, start + index)));
@@ -247,16 +249,41 @@ function forecastStrip(view, rows, config) {
   view.addEventListener('click', event => {
     if (moved) { event.stopPropagation(); moved = false; }
   }, true);
+
+  function refresh(next) {
+    if (extension && rows[0].date === next[0].date) {
+      next = [...next, ...rows.filter(row => row.date > next.at(-1).date)];
+    }
+    if (JSON.stringify(rows) === JSON.stringify(next)) return;
+    const identity = row => row.kind === 'now' ? 'now' : row.time ?? row.date;
+    const selected = identity(rows[active]);
+    const focused = document.activeElement === columns[active].button;
+    const left = view.scrollLeft;
+    const followFirst = active === 0 && left === 0 && !focused;
+    for (const { button } of columns) button.remove();
+    rows = next;
+    columns.splice(0, columns.length, ...rows.map(createColumn));
+    track.style.setProperty('--count', rows.length);
+    active = undefined;
+    select(followFirst ? 0 : Math.max(0, rows.findIndex(row => identity(row) === selected)));
+    if (focused) columns[active].button.focus({ preventScroll: true });
+    view.scrollLeft = left;
+    if (extension) extension.title.textContent = `未来 ${rows.length} 天`;
+    renderCurves();
+    scrollState();
+  }
+  return { refresh };
 }
 
 function hourSummary(row) {
   if (solarNames[row.kind]) return `${clock.format(row.time)}  ${solarNames[row.kind]}`;
-  const time = row.kind === 'now' ? '现在' : clock.format(row.time);
+  const time = hourLabel(row);
   if (row.temp === null) return `${time}  暂无逐小时预报`;
   const humidity = row.humidity === null || row.humidity === undefined ? ''
     : ` · 湿度 ${String(row.humidity).replace('%', '')}%`;
   const wind = row.wind ? ` · ${row.wind}` : '';
-  return `${time}  ${row.weather ?? weatherName(row.code)}  ${degrees(row.temp)}${humidity}${wind}`;
+  const source = row.source ? ` · ${row.source}` : '';
+  return `${time}  ${row.weather ?? weatherName(row.code)}  ${degrees(row.temp)}${humidity}${wind}${source}${row.carried ? ' · 缓存' : ''}`;
 }
 
 function daySummary(row) {
@@ -309,53 +336,99 @@ async function loadPrecipitation(place) {
   }
 }
 
-async function load(place) {
-  const response = await fetch('/forecast?' + new URLSearchParams({ city: place.id }));
-  const forecast = await response.json();
-  if (!response.ok) throw new Error(forecast.error ?? '暂时无法获取预报');
-  const { days, current, stale, fetched, sunTimes } = forecast;
-  if (Number.isFinite(current?.temp) && !stale) {
-    const reading = document.createElement('div');
-    reading.className = 'live-reading';
+async function load(place, snapshot) {
+  let reading = snapshot.current;
+  let hourly = snapshot.hourly;
+  let daily = snapshot.daily;
+  let hoursStrip;
+  let daysStrip;
+  const status = element('status');
+  const dayStatus = element('days-status');
+
+  function showCurrent() {
+    const current = reading?.current;
+    if (!current) return;
+    const display = document.createElement('div');
+    display.className = 'live-reading';
     const temperature = document.createElement('strong');
     temperature.textContent = degrees(current.temp);
-    reading.append(weatherIcon(current.code, { night: nightAt(fetched, sunTimes) }), temperature);
-    element('current').replaceChildren(reading, paragraph('observation', `${current.weather} · ${current.time}`));
+    display.append(weatherIcon(current.code, { night: nightAt(Date.now(), hourly?.sunTimes ?? []) }), temperature);
+    element('current').replaceChildren(display,
+      paragraph('observation', `${current.weather} · ${current.time}${reading.cached ? ' · 缓存' : ''}`));
   }
-  element('status').textContent = stale
-    ? `更新失败，显示 ${localDate.format(fetched)} ${clock.format(fetched)} 获取的预报。` : '';
-  element('hourly').hidden = false;
-  element('daily').hidden = false;
-  forecastStrip(element('hours-strip'), timeline(forecast), {
-    detail: 'hour-detail', fill: hourlyColumn, summary: hourSummary, top: 18, bottom: 76,
-    series: [{ key: 'temp', name: 'hour-value', color: '#ffd17c' }],
-    navigation: [element('hours-back'), element('hours-next')],
-  });
+
+  function showHours() {
+    if (!hourly?.hours.length) return;
+    const rows = timeline(hourly, reading);
+    element('hourly').hidden = false;
+    if (hoursStrip) { hoursStrip.refresh(rows); return; }
+    hoursStrip = forecastStrip(element('hours-strip'), rows, {
+      detail: 'hour-detail', fill: hourlyColumn, summary: hourSummary, top: 18, bottom: 76,
+      series: [{ key: 'temp', name: 'hour-value', color: '#ffd17c' }],
+      navigation: [element('hours-back'), element('hours-next')],
+    });
+  }
+
   const today = localDate.format(Date.now());
   const tomorrow = localDate.format(Date.now() + 86400000);
   const withWeekday = row => ({ ...row, weekday: row.date === today ? '今天' : row.date === tomorrow
     ? '明天' : weekdays[new Date(row.date + 'T12:00:00Z').getUTCDay()] });
-  element('days-title').textContent = `未来 ${days.length} 天`;
-  if (days.length < 15) element('days-status').textContent = '部分预报暂不可用，可点击右箭头重试';
-  forecastStrip(element('days-strip'), days.map(withWeekday), {
-    detail: 'day-detail', fill: dailyColumn, summary: daySummary, top: 100, bottom: 170,
-    series: [{ key: 'high', name: 'high-value', color: '#ff926b' }, { key: 'low', name: 'low-value', color: '#73bbff' }],
-    navigation: [element('days-back'), element('days-next')],
-    extension: {
-      title: element('days-title'), status: element('days-status'),
-      async load(after) {
-        const response = await fetch('/forecast/days?' + new URLSearchParams({ city: place.id, date: days[0].date, after }));
-        if (!response.ok) throw new Error('后续日期加载失败');
-        return (await response.json()).map(withWeekday);
+
+  function showDays() {
+    const days = daily?.days;
+    if (!days?.length) return;
+    const rows = days.map(withWeekday);
+    element('daily').hidden = false;
+    if (daysStrip) {
+      daysStrip.refresh(rows);
+      if (days.length >= 15 && dayStatus.textContent === '部分预报暂不可用，可点击右箭头重试') dayStatus.textContent = '';
+      return;
+    }
+    const title = element('days-title');
+    title.textContent = `未来 ${days.length} 天`;
+    if (days.length < 15) dayStatus.textContent = '部分预报暂不可用，可点击右箭头重试';
+    daysStrip = forecastStrip(element('days-strip'), rows, {
+      detail: 'day-detail', fill: dailyColumn, summary: daySummary, top: 100, bottom: 170,
+      series: [{ key: 'high', name: 'high-value', color: '#ff926b' }, { key: 'low', name: 'low-value', color: '#73bbff' }],
+      navigation: [element('days-back'), element('days-next')],
+      extension: {
+        title, status: dayStatus,
+        async load(after) {
+          const response = await fetch('/forecast/days?' + new URLSearchParams({ city: place.id, date: daily.days[0].date, after }));
+          if (!response.ok) throw new Error('后续日期加载失败');
+          return (await response.json()).map(withWeekday);
+        },
       },
-    },
-  });
+    });
+  }
+
+  async function get(part) {
+    const response = await fetch(`/forecast/${part}?` + new URLSearchParams({ city: place.id }));
+    return response.ok ? response.json() : null;
+  }
+
+  status.textContent = reading || hourly || daily ? '正在更新天气…' : '正在获取天气预报…';
+  showCurrent();
+  showHours();
+  showDays();
+  await Promise.allSettled([
+    get('current').then(value => { reading = value ?? reading; showCurrent(); showHours(); }),
+    get('hourly').then(value => { hourly = value ?? hourly; showHours(); showCurrent(); }),
+    get('daily').then(value => { daily = value ?? daily; showDays(); }),
+  ]);
+  const unavailable = [
+    !reading && '实况',
+    !hourly?.hours.some(row => Number.isFinite(row.temp)) && '逐小时预报',
+    !daily && '日预报',
+  ].filter(Boolean);
+  status.textContent = unavailable.length ? `${unavailable.join('、')}暂不可用`
+    : hourly.cached || daily.cached ? '部分预报显示本地缓存。' : '';
 }
 
 async function start() {
-  const response = await fetch('/location');
+  const response = await fetch('/startup');
   if (!response.ok) throw new Error('无法读取位置');
-  const place = await response.json();
+  const { location: place, snapshot } = await response.json();
   setupLocationPicker(place);
   if (!place) {
     element('status').textContent = '请选择城市或区县。';
@@ -366,10 +439,9 @@ async function start() {
   if (place.longitude !== null && place.latitude !== null) {
     element('place-coordinates').textContent = `${place.longitude}°, ${place.latitude}°`;
   }
-  element('status').textContent = '正在获取天气预报…';
   loadPrecipitation(place);
   setInterval(() => loadPrecipitation(place), 5 * 60 * 1000);
-  await load(place);
+  await load(place, snapshot);
 }
 
 start().catch(error => { element('status').textContent = `暂时无法获取预报。 ${error.message}`; });

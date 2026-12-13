@@ -18,7 +18,7 @@
 | 悬停在温度上 | 风、湿度、空气质量、气象预警和近日天气 |
 | 单击温度 | 无地址栏的天气小窗，逐小时曲线支持横向拖动，包含天气图标和日出日落 |
 | 向右滑动日预报 | 打开小窗即加载 15 天，接近末尾时追加到最多 30 天。第 16 天起标为趋势参考 |
-| 配置和风天气后 | 小窗显示未来 0～2 小时预计降水起止时间，Windows 登录时和每小时执行雨雪提醒 |
+| 配置和风天气后 | 小窗补齐缺失的逐小时预报，显示未来 0～2 小时预计降水起止时间，Windows 登录时和每小时执行雨雪提醒 |
 
 任务栏使用 TrafficMonitor Lite 和 WeatherPro。小窗使用 Edge 的独立应用模式，使用独立配置并禁用扩展。关闭小窗后，专用于小窗的浏览器和本地网页服务会退出。
 
@@ -64,6 +64,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bridge\Build.ps1 -ZigP
 
 ## 数据与组件
 
-- **天气位置**　实时天气、逐小时和日预报均按所选位置查询中国天气网。 [中国天气网](https://www.weather.com.cn/)
+- **天气位置**　实时天气、逐小时和日预报均按所选位置查询中国天气网。再次打开时先显示本地缓存，再分别更新各区。 [中国天气网](https://www.weather.com.cn/)
+- **逐小时补齐**　中国天气网缺失的时段会使用和风天气对应整点的预报，并标明来源。若仍缺失，可使用同一位置、同一整点的近期缓存。 [和风天气逐小时预报](https://dev.qweather.com/docs/api/weather/weather-hourly-forecast/)
 - **分钟级降水**　使用和风天气未来 2 小时、每 5 分钟一档的预报。界面上的起止时间为预测值。 [和风天气分钟级降水](https://dev.qweather.com/docs/api/minutely/minutely-precipitation/)
 - **任务栏组件**　[TrafficMonitor 1.86 Lite](https://github.com/zhongyang219/TrafficMonitor/releases/tag/V1.86) · [TrafficMonitor 许可](bridge/TrafficMonitor-LICENSE.txt) · [WeatherPro 1.5.1](https://github.com/Haojia521/TMP-WeatherPro/releases/tag/v1.5.1) · [WeatherPro 许可](bridge/WeatherPro-LICENSE.txt)

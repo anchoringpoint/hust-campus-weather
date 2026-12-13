@@ -1,11 +1,11 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPrecipitation } from './precipitation.mjs';
-import { readLocation, saveLocation, searchLocations } from './location.mjs';
+import { coordinates, lookupCoordinates, qweatherConfig, readLocation, saveLocation, searchLocations } from './location.mjs';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const address = '127.0.0.1';
@@ -16,7 +16,9 @@ const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, proces
   .map(base => join(base, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))
   .find(existsSync);
 const profile = join(directory, 'weather-profile');
+const hourMs = 3600000;
 const dayMs = 86400000;
+const refreshMs = 5 * 60000;
 const dayBatches = new Map([[7, 15], [15, 22], [22, 30]]);
 const calendarMonths = new Map();
 const chinaTime = new Intl.DateTimeFormat('sv-SE', {
@@ -52,12 +54,43 @@ async function download(url) {
 }
 
 function hourSlots(now, forecast = []) {
-  const start = Math.ceil(now / 3600000) * 3600000;
-  const points = new Map(forecast.map(point => [point.time, point]));
+  const start = Math.ceil(now / hourMs) * hourMs;
+  const points = new Map(forecast.filter(point => Number.isFinite(point.temp)).map(point => [point.time, point]));
   return Array.from({ length: 24 }, (_, index) => {
-    const time = start + index * 3600000;
+    const time = start + index * hourMs;
     return points.get(time) ?? { time, temp: null, code: null, humidity: null };
   });
+}
+
+function weatherCode(text) {
+  const shapes = [
+    [/冻雨/, '19'], [/雨夹雪/, '06'], [/冰雹/, '05'], [/雷/, '04'],
+    [/暴雪/, '17'], [/雪/, '14'], [/暴雨/, '10'], [/雨/, '07'],
+    [/多云|少云|晴间/, '01'], [/阴/, '02'], [/晴/, '00'], [/雾/, '18'],
+    [/霾|尘|沙/, '53'],
+  ];
+  return shapes.find(([pattern]) => pattern.test(text))?.[1] ?? '99';
+}
+
+async function qweatherHours(location) {
+  const credentials = await qweatherConfig();
+  if (!credentials) return [];
+  const point = coordinates(location.longitude, location.latitude) ?? await lookupCoordinates(location, credentials);
+  if (!point) return [];
+  const endpoint = new URL('/v7/weather/24h', `https://${credentials.apiHost}`);
+  endpoint.search = new URLSearchParams({ location: `${point.longitude},${point.latitude}`, lang: 'zh' });
+  const response = await fetch(endpoint, {
+    headers: { 'X-QW-Api-Key': credentials.apiKey }, redirect: 'error', signal: AbortSignal.timeout(3000),
+  });
+  if (!response.ok) return [];
+  const report = await response.json();
+  if (String(report?.code) !== '200' || !Array.isArray(report.hourly)) return [];
+  return report.hourly.filter(row => /^-?\d+(?:\.\d+)?$/.test(row.temp) && typeof row.text === 'string')
+    .map(row => ({
+      time: Date.parse(row.fxTime), temp: Number(row.temp), weather: row.text, code: weatherCode(row.text),
+      humidity: /^\d{1,3}$/.test(row.humidity) && Number(row.humidity) <= 100 ? Number(row.humidity) : null,
+      source: '和风天气', night: /^15\d$/.test(row.icon) ? true : undefined,
+    }));
 }
 
 function parseHours(html, now) {
@@ -166,51 +199,112 @@ async function moreDays(city, parameters, now) {
   return through && accepted.includes(date) ? calendarDays(city, date, after, through) : null;
 }
 
-async function updateForecast(city) {
-  const now = Date.now();
-  const today = chinaTime.format(now).slice(0, 10);
-  const cachePath = join(directory, `forecast-${city}.json`);
-  const cached = await readFile(cachePath, 'utf8').then(JSON.parse).catch(() => null);
-  const valid = cached?.version === 3 && cached.hours?.length === 24 && [7, 15].includes(cached.days?.length);
-  const sameHour = valid && cached.hours[0].time === Math.ceil(now / 3600000) * 3600000;
-  if (sameHour && now - cached.fetched < 5 * 60000) return cached;
+function forecastKey(location) {
+  return [location.id, location.longitude, location.latitude].join(':');
+}
 
+async function readSnapshot(location, now) {
+  const path = join(directory, `forecast-${location.id}.json`);
+  const stored = await readFile(path, 'utf8').then(JSON.parse).catch(() => null);
+  if (![3, 4].includes(stored?.version) || !Number.isFinite(stored.fetched)) return {};
+  const today = chinaTime.format(now).slice(0, 10);
+  const currentAt = stored.currentAt ?? stored.fetched;
+  const daysAt = stored.daysAt ?? stored.fetched;
+  const hourlyAt = stored.hourlyAt ?? stored.fetched;
+  const points = (Array.isArray(stored.hours) ? stored.hours : []).filter(row =>
+    now - (row.issuedAt ?? hourlyAt) <= 6 * hourMs &&
+    (row.source !== '和风天气' || stored.locationKey === forecastKey(location)));
+  const hours = hourSlots(now, points);
+  return {
+    current: now - currentAt <= hourMs && Number.isFinite(stored.current?.temp)
+      ? { current: stored.current, fetched: currentAt, cached: true } : null,
+    hourly: hours.some(row => row.temp !== null)
+      ? { hours, sunTimes: stored.sunTimes ?? [], fetched: hourlyAt, cached: true } : null,
+    daily: now - daysAt <= dayMs && Array.isArray(stored.days) && stored.days[0]?.date === today
+      ? { days: stored.days, fetched: daysAt, cached: true } : null,
+    fresh: stored.version === 4 && now - stored.fetched < refreshMs &&
+      stored.hours?.[0]?.time === hours[0].time &&
+      [currentAt, hourlyAt, daysAt].every(at => now - at < refreshMs),
+  };
+}
+
+async function updateHourly(location, now, cached) {
+  const primary = await download(`https://www.weather.com.cn/weather1dn/${location.id}.shtml`)
+    .then(html => ({ hours: parseHours(html, now), sunTimes: parseSunTimes(html, now) }))
+    .catch(() => null);
+  const reference = !primary || primary.hours.some(row => row.temp === null)
+    ? await qweatherHours(location).catch(() => []) : [];
+  const previous = (cached?.hours ?? []).map(row => ({
+    ...row, issuedAt: row.issuedAt ?? cached.fetched, carried: true,
+  }));
+  const hours = hourSlots(now, [...previous, ...reference, ...(primary?.hours ?? [])]);
+  if (!primary && !reference.length && cached) return { ...cached, hours };
+  return { hours, sunTimes: primary?.sunTimes?.length ? primary.sunTimes : cached?.sunTimes ?? [],
+    fetched: now, cached: false };
+}
+
+async function updateDaily(city, now, cached) {
+  const today = chinaTime.format(now).slice(0, 10);
+  const days = await calendarDays(city, today, 0, 15).catch(() =>
+    download(`https://www.weather.com.cn/weather/${city}.shtml`).then(html => parseDays(html, now)));
+  if (days.length < (cached?.days.length ?? 0)) return cached;
+  return { days, fetched: now, cached: false };
+}
+
+async function updateCurrent(city, now) {
   const stamp = Math.floor(now / 60000);
-  const [hourly, daily, realtime] = await Promise.allSettled([
-    download(`https://www.weather.com.cn/weather1dn/${city}.shtml`)
-      .then(html => ({ hours: parseHours(html, now), sunTimes: parseSunTimes(html, now) })),
-    calendarDays(city, today, 0, 15).catch(() =>
-      download(`https://www.weather.com.cn/weather/${city}.shtml`).then(html => parseDays(html, now))),
-    download(`https://d1.weather.com.cn/sk_2d/${city}.html?_=${stamp}`).then(raw => {
-      const current = JSON.parse(raw.slice(raw.indexOf('{')));
-      if (current.city !== city) throw new Error('实况城市有误');
-      return { temp: Number(current.temp), weather: current.weather, code: current.weathercode.slice(1),
-        time: current.time, humidity: current.SD, wind: [current.WD, current.WS].join(' ') };
-    }),
-  ]);
-  if (daily.status === 'fulfilled') {
-    const timeline = hourly.status === 'fulfilled' ? hourly.value : { hours: hourSlots(now), sunTimes: [] };
-    const forecast = { version: 3, fetched: now, ...timeline, days: daily.value,
-      current: realtime.status === 'fulfilled' ? realtime.value : null };
-    const temporary = `${cachePath}.${process.pid}.tmp`;
-    await writeFile(temporary, JSON.stringify(forecast));
-    await rename(temporary, cachePath);
+  const raw = await download(`https://d1.weather.com.cn/sk_2d/${city}.html?_=${stamp}`);
+  const value = JSON.parse(raw.slice(raw.indexOf('{')));
+  if (value.city !== city || !/^-?\d+(?:\.\d+)?$/.test(value.temp)) throw new Error('实况数据无效');
+  return { current: { temp: Number(value.temp), weather: value.weather, code: value.weathercode.slice(1),
+    time: value.time, humidity: value.SD, wind: [value.WD, value.WS].join(' ') }, fetched: now, cached: false };
+}
+
+const pending = new Map();
+function forecastRun(location) {
+  const city = location.id;
+  const key = forecastKey(location);
+  if (pending.has(key)) return pending.get(key);
+  const now = Date.now();
+  const previous = readSnapshot(location, now);
+  const part = (name, refresh) => previous.then(async snapshot => {
+    const cached = snapshot[name];
+    if (snapshot.fresh && cached) return { ...cached, cached: false };
+    return refresh(cached).catch(() => cached ?? null);
+  });
+  const current = part('current', () => updateCurrent(city, now));
+  const hourly = part('hourly', cached => updateHourly(location, now, cached));
+  const daily = part('daily', cached => updateDaily(city, now, cached));
+  const complete = Promise.all([current, hourly, daily]).then(async ([reading, timeline, outlook]) => {
+    const forecast = { version: 4, locationKey: key, fetched: now, current: reading?.current ?? null,
+      hours: timeline?.hours ?? hourSlots(now), sunTimes: timeline?.sunTimes ?? [], days: outlook?.days ?? [],
+      currentAt: reading?.fetched ?? 0, hourlyAt: timeline?.fetched ?? 0, daysAt: outlook?.fetched ?? 0 };
+    if (!(await previous).fresh && (reading || outlook || forecast.hours.some(row => row.temp !== null))) {
+      const path = join(directory, `forecast-${city}.json`);
+      const temporary = `${path}.${process.pid}.${now}.tmp`;
+      await writeFile(temporary, JSON.stringify(forecast))
+        .then(() => rename(temporary, path))
+        .catch(() => rm(temporary, { force: true }).catch(() => {}));
+    }
     return forecast;
-  }
-  if (valid) return { ...cached, stale: true };
-  throw new Error([hourly, daily].filter(r => r.status === 'rejected').map(r => r.reason.message).join(' · '));
+  }).finally(() => pending.delete(key));
+  const run = { current, hourly, daily, complete };
+  pending.set(key, run);
+  return run;
 }
 
 const mode = process.argv[2];
 if (mode === '--data') {
   const location = await readLocation();
   if (!location) throw new Error('请先选择位置');
-  console.log(JSON.stringify(await updateForecast(location.id)));
+  console.log(JSON.stringify(await forecastRun(location).complete));
   process.exit(0);
 }
 
-const pending = new Map();
-const forecastPaths = ['/forecast', '/forecast/days', '/precipitation'];
+const forecastParts = new Map([
+  ['/forecast', 'complete'], ['/forecast/current', 'current'],
+  ['/forecast/hourly', 'hourly'], ['/forecast/daily', 'daily'],
+]);
 function sendJson(response, status, value) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   response.end(JSON.stringify(value));
@@ -245,7 +339,11 @@ const server = createServer(async (request, response) => {
       return sendJson(response, 200, await searchLocations(searchParams.get('q')?.trim()));
     }
     if (pathname === '/location') return sendJson(response, 200, await readLocation());
-    if (forecastPaths.includes(pathname)) {
+    if (pathname === '/startup') {
+      const location = await readLocation();
+      return sendJson(response, 200, { location, snapshot: location ? await readSnapshot(location, Date.now()) : {} });
+    }
+    if (forecastParts.has(pathname) || pathname === '/forecast/days' || pathname === '/precipitation') {
       const location = await readLocation();
       if (!location) return sendJson(response, 409, { error: '请先选择位置' });
       if (searchParams.has('city') && searchParams.get('city') !== location.id) {
@@ -256,10 +354,7 @@ const server = createServer(async (request, response) => {
         return sendJson(response, days ? 200 : 400, days ?? { error: '预报日期暂不可用' });
       }
       if (pathname === '/precipitation') return sendJson(response, 200, await getPrecipitation(location));
-      if (!pending.has(location.id)) {
-        pending.set(location.id, updateForecast(location.id).finally(() => pending.delete(location.id)));
-      }
-      return sendJson(response, 200, await pending.get(location.id));
+      return sendJson(response, 200, await forecastRun(location)[forecastParts.get(pathname)]);
     }
     const route = routes.get(pathname);
     if (!route) return response.writeHead(404).end();
@@ -287,4 +382,5 @@ server.listen(port, address, async () => {
   const browser = spawn(edge, [...browserFlags, `--app=${origin}/`], { stdio: 'ignore' });
   browser.once('error', () => process.exit(1));
   browser.once('exit', code => process.exit(code ?? 0));
+  void readLocation().then(location => location && forecastRun(location).complete).catch(() => {});
 });
