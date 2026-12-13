@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param(
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'Programs\HustCampusWeather'),
-    [string]$PackageDirectory = (Join-Path $PSScriptRoot 'packages'),
+    [string]$PackageDirectory,
     [string]$QWeatherHost,
     [switch]$SkipQWeather,
     [switch]$SkipStartup,
@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+if (!$PackageDirectory) { $PackageDirectory = Join-Path $PSScriptRoot 'packages' }
 $root = [IO.Path]::GetFullPath($InstallRoot)
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $exe = Join-Path $root 'TrafficMonitor.exe'
