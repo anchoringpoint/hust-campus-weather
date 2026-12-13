@@ -92,6 +92,20 @@
   <dialog id="qweather-settings" aria-labelledby="qweather-heading">
     <div class="location-heading"><h2 id="qweather-heading">和风天气设置</h2><button id="close-qweather-settings" type="button" aria-label="关闭">×</button></div>
     <p id="qweather-config-state"></p>
+    <details class="qweather-guide">
+      <summary>API 配置教程</summary>
+      <ol>
+        <li>登录和风天气控制台，在「项目管理」中打开已有项目，或创建一个项目。</li>
+        <li>在项目的凭据区域点击「添加凭据」，选择 <strong>API KEY</strong>，保存后复制密钥。</li>
+        <li>在控制台的「设置」里复制 <strong>API Host</strong> 的完整域名。</li>
+        <li>将两项分别填入下方，点击「验证并保存」。</li>
+      </ol>
+      <p>验证失败时，请核对 API Host 和 API Key 是否来自同一账号，以及凭据的数据访问权限。</p>
+      <div class="settings-actions">
+        <a href="https://dev.qweather.com/docs/configuration/project-and-key/" target="_blank" rel="noopener noreferrer">项目和凭据文档</a>
+        <a href="https://dev.qweather.com/docs/configuration/api-host/" target="_blank" rel="noopener noreferrer">API Host 文档</a>
+      </div>
+    </details>
     <form id="qweather-settings-form" method="dialog">
       <label for="qweather-host">API Host</label>
       <input id="qweather-host" type="text" required maxlength="260" spellcheck="false" autocomplete="off" placeholder="控制台显示的 API Host">

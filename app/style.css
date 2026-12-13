@@ -250,6 +250,18 @@ footer { margin: 11px 3px 0; color: var(--muted); }
 .location-label { display: grid; gap: 3px; margin-bottom: 6px; }
 #qweather-config-state, #qweather-settings-status { font-size: 12px; color: var(--muted); line-height: 1.5; }
 #qweather-config-state { margin-bottom: 10px; }
+.qweather-guide {
+  margin: 0 0 12px;
+  padding: 7px 10px;
+  border: 1px solid #d7e4ee;
+  border-radius: 6px;
+  background: #edf5fc;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.qweather-guide summary { color: #245481; font-weight: 600; cursor: pointer; }
+.qweather-guide ol { margin: 7px 0; padding-inline-start: 20px; }
+.qweather-guide li + li { margin-top: 4px; }
 #qweather-settings-form { display: grid; gap: 6px; }
 #qweather-settings-form label { font-size: 13px; }
 .settings-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 4px; }

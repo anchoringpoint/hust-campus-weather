@@ -41,7 +41,14 @@
 
 ## 和风天气
 
-在天气小窗点击「和风天气设置」，填入控制台显示的 **API Host** 和 **API Key**，再点击「验证并保存」。保存后小窗立即刷新预报。升级后可以直接使用之前保存的配置。 [和风天气开发控制台](https://console.qweather.com/) [API Key 文档](https://dev.qweather.com/docs/configuration/authentication/)
+在天气小窗点击「和风天气设置」，展开「API 配置教程」。配置完成后，小窗会刷新分钟级降水预报，并使用该凭据查询雨雪提醒所需的数据。
+
+1. 登录和风天气开发控制台。在「项目管理」中选择已有项目，或点击「创建项目」，填写项目名称并保存。 [开发控制台](https://console.qweather.com/) [项目管理文档](https://dev.qweather.com/docs/configuration/project-and-key/)
+2. 进入项目，在凭据区域点击「添加凭据」，认证方式选择 **API KEY**。填写名称并保存，然后从凭据详情复制生成的密钥。 [API Key 文档](https://dev.qweather.com/docs/configuration/authentication/)
+3. 在控制台打开「设置」，复制 **API Host**。请使用控制台显示的完整专属域名。 [API Host 文档](https://dev.qweather.com/docs/configuration/api-host/)
+4. 回到天气小窗，分别填入 **API Host** 和 **API Key**，点击「验证并保存」。如果输入框提示「已保存，输入新密钥可更换」，可直接使用已保存的配置。
+
+如果验证失败，请核对 API Host 和 API Key 是否来自同一开发者账号。若设置过 API 限制，请确认已允许逐小时预报和分钟级降水。需要为所选城市匹配经纬度时，也要允许城市查询。 [凭据安全限制](https://dev.qweather.com/docs/configuration/project-and-key/)
 
 小窗打开时查询分钟级降水，开启期间每 5 分钟更新。提醒脚本每小时查询，检查未来 5 小时的天气现象和降水概率，遇到新一轮降水或强度升级时提醒。分钟级开始和停止提示采用独立去重。
 
