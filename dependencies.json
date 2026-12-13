@@ -1,0 +1,18 @@
+{
+  "traffic": {
+    "name": "TrafficMonitor_V1.86_x64_Lite.zip",
+    "url": "https://github.com/zhongyang219/TrafficMonitor/releases/download/V1.86/TrafficMonitor_V1.86_x64_Lite.zip",
+    "sha256": "d9774a64268f952b5cb88a1eead399f863f7d4ab64e945f19c096fed89cc1145"
+  },
+  "weather": {
+    "name": "WeatherPro-v1.5.1-x64.zip",
+    "url": "https://github.com/Haojia521/TMP-WeatherPro/releases/download/v1.5.1/WeatherPro-v1.5.1-x64.zip",
+    "sha256": "62c90b85fe8c479087d2e6f7b3793a3fd04b8a1cc8bd7b2d5eb64b39b44cc059"
+  },
+  "node": {
+    "name": "node-v24.24.0-win-x64.zip",
+    "url": "https://nodejs.org/dist/v24.24.0/node-v24.24.0-win-x64.zip",
+    "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc"
+  },
+  "bridgeSha256": "443ba4e4b39e3d079c53b34c7ff01258a51dcf43dfe079af730d4c62e6756cce"
+}

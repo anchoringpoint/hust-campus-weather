@@ -1,0 +1,11 @@
+/packages/
+/dist/
+/app/weather-profile/
+/app/forecast.json
+/bridge/.build/
+qweather.json
+hust_rain_alert*_state.json*
+.qweather-*.tmp
+*.obj
+*.lib
+*.exp

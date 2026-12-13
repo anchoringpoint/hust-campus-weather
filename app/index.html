@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#edf4fa">
+  <title>华科天气</title>
+  <link rel="icon" href="/icon-192.png">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/chart.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div><h1>华中科技大学</h1><p>主校区 · 武汉洪山</p></div>
+      <div id="current" aria-live="polite"></div>
+    </header>
+    <section id="nearby-precipitation" class="nearby-precipitation" aria-labelledby="precipitation-title" hidden>
+      <div class="section-title">
+        <h2 id="precipitation-title">未来 0–2 小时降水</h2>
+        <span id="precipitation-source">和风天气</span>
+      </div>
+      <div id="precipitation-details" aria-live="polite">正在获取分钟级预报…</div>
+    </section>
+    <p id="status" role="status">正在获取洪山天气…</p>
+    <section id="hourly" hidden>
+      <div class="section-title">
+        <h2>未来 24 小时</h2>
+        <div class="navigation" aria-label="滚动逐小时预报">
+          <button type="button" id="hours-back" title="更早时段" aria-label="更早时段" disabled>‹</button>
+          <button type="button" id="hours-next" title="更晚时段" aria-label="更晚时段">›</button>
+        </div>
+      </div>
+      <div class="scroll-strip hourly-strip" id="hours-strip"></div>
+      <output id="hour-detail" aria-live="polite"></output>
+    </section>
+    <section id="daily" hidden>
+      <div class="section-title">
+        <h2 id="days-title">未来 15 天</h2>
+        <div class="daily-controls">
+          <div class="legend"><span>最高</span><span>最低</span></div>
+          <div class="navigation" aria-label="滚动日预报">
+            <button type="button" id="days-back" title="更早日期" aria-label="更早日期" disabled>‹</button>
+            <button type="button" id="days-next" title="更晚日期" aria-label="更晚日期">›</button>
+          </div>
+        </div>
+      </div>
+      <div class="scroll-strip weekly-strip" id="days-strip"></div>
+      <output id="day-detail" aria-live="polite"></output>
+      <p id="days-status" role="status"></p>
+    </section>
+    <footer>中国天气网 · 洪山 <span>30.51°N  114.41°E</span></footer>
+  </main>
+</body>
+</html>

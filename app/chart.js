@@ -1,0 +1,347 @@
+import { dailyIcon, weatherIcon, weatherName } from './weather-icons.js';
+
+const element = id => document.getElementById(id);
+const clock = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+const localDate = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const maximumDays = 30;
+const degrees = value => Number.isFinite(value) ? `${value}°C` : '—';
+const solarNames = { sunrise: '日出', sunset: '日落' };
+const paragraph = (className, text) => {
+  const span = document.createElement('span');
+  span.className = className;
+  span.textContent = text;
+  return span;
+};
+
+function nightAt(time, sunTimes) {
+  const boundary = sunTimes.findLast(event => event.time <= time);
+  if (boundary) return boundary.kind === 'sunset';
+  return sunTimes[0]?.kind === 'sunrise';
+}
+
+function timeline(forecast) {
+  const { current, fetched, hours, sunTimes, stale } = forecast;
+  const upcoming = hours.map(row => ({ ...row, kind: 'hour', night: nightAt(row.time, sunTimes) }));
+  const from = stale ? upcoming[0].time : fetched;
+  const events = sunTimes.filter(event => event.time >= from && event.time <= upcoming.at(-1).time);
+  const points = [...upcoming, ...events].sort((a, b) => a.time - b.time);
+  if (current && !stale && Number.isFinite(current.temp)) {
+    points.unshift({ ...current, kind: 'now', time: fetched, night: nightAt(fetched, sunTimes) });
+  }
+  return points;
+}
+
+function hourlyColumn(row, column) {
+  const annotations = document.createElement('span');
+  annotations.className = 'hour-annotation';
+  const event = solarNames[row.kind];
+  if (event) {
+    annotations.append(weatherIcon(null, { event: row.kind }), paragraph('weather-label', event));
+  } else {
+    const name = row.weather ?? weatherName(row.code);
+    annotations.append(weatherIcon(row.code, row), paragraph('weather-label', name));
+  }
+  annotations.append(paragraph('time-label', row.kind === 'now' ? '现在' : clock.format(row.time)));
+  column.append(annotations);
+}
+
+function dailyColumn(row, column) {
+  const date = document.createElement('span');
+  date.className = 'day-annotation';
+  const dateText = row.date.slice(5).replace('-', '/');
+  date.append(paragraph('day-date', dateText), paragraph('day-name', row.weekday));
+  if (row.code) date.append(weatherIcon(dailyIcon(row)));
+  column.append(date);
+}
+
+function forecastStrip(view, rows, config) {
+  const detail = element(config.detail);
+  const track = document.createElement('div');
+  track.className = 'strip-track';
+  track.style.setProperty('--count', rows.length);
+  const canvas = document.createElement('canvas');
+  canvas.className = 'curve';
+  canvas.setAttribute('aria-hidden', 'true');
+  track.append(canvas);
+  view.replaceChildren(track);
+
+  function createColumn(row, i) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'forecast-column';
+    button.setAttribute('aria-label', config.summary(row));
+    button.setAttribute('aria-pressed', 'false');
+    button.addEventListener('click', () => select(i));
+    config.fill(row, button);
+    const temperatures = config.series.map(({ key, name }) => {
+      if (!Number.isFinite(row[key])) return null;
+      const marker = paragraph(`value ${name}`, degrees(row[key]));
+      marker.setAttribute('aria-hidden', 'true');
+      button.append(marker);
+      return marker;
+    });
+    track.append(button);
+    return { button, temperatures };
+  }
+
+  const columns = rows.map(createColumn);
+  let active;
+  function select(index, focus = false) {
+    if (active !== undefined) columns[active].button.setAttribute('aria-pressed', 'false');
+    active = index;
+    const button = columns[index].button;
+    button.setAttribute('aria-pressed', 'true');
+    detail.value = config.summary(rows[index]);
+    if (focus) {
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+  }
+  select(0);
+
+  function renderCurves() {
+    const context = canvas.getContext('2d');
+    const width = track.clientWidth;
+    const height = track.clientHeight;
+    const density = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(width * density);
+    canvas.height = Math.round(height * density);
+    context.scale(density, density);
+    const values = config.series.flatMap(({ key }) => rows.map(row => row[key]).filter(Number.isFinite));
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const slack = Math.max(0.65, (5 - high + low) / 2);
+    const min = low - slack;
+    const max = high + slack;
+    const x = index => columns[index].button.offsetLeft + columns[index].button.offsetWidth / 2;
+    const y = value => config.bottom - (value - min) / (max - min) * (config.bottom - config.top);
+
+    config.series.forEach(({ key, color, name }, seriesIndex) => {
+      context.lineWidth = 2.7;
+      const gradient = context.createLinearGradient(0, config.top, 0, config.bottom);
+      gradient.addColorStop(0, color);
+      gradient.addColorStop(1, name === 'hour-value' ? '#85caff' : color);
+      context.strokeStyle = gradient;
+      context.beginPath();
+      let previous;
+      rows.forEach((row, index) => {
+        const value = row[key];
+        if (!Number.isFinite(value)) {
+          if (!solarNames[row.kind]) previous = undefined;
+          return;
+        }
+        const point = [x(index), y(value)];
+        if (!previous) context.moveTo(...point);
+        else {
+          const middle = (previous[0] + point[0]) / 2;
+          context.bezierCurveTo(middle, previous[1], middle, point[1], ...point);
+        }
+        const mark = columns[index].temperatures[seriesIndex];
+        mark.style.setProperty('--y', `${point[1]}px`);
+        previous = point;
+      });
+      context.stroke();
+    });
+  }
+
+  const navigation = config.navigation;
+  const extension = config.extension;
+  let loading = false;
+  let failed = false;
+  let lastLeft = 0;
+  const hasMore = () => extension && rows.length < maximumDays;
+  const remaining = () => view.scrollWidth - view.clientWidth - view.scrollLeft;
+  const pageDistance = () => view.clientWidth * .78;
+
+  async function extend(retry = false) {
+    if (!hasMore() || loading || (failed && !retry)) return;
+    loading = true;
+    failed = false;
+    extension.status.textContent = '正在加载后续日期…';
+    scrollState();
+    try {
+      const more = await extension.load(rows.length);
+      const start = rows.length;
+      rows.push(...more);
+      columns.push(...more.map((row, index) => createColumn(row, start + index)));
+      track.style.setProperty('--count', rows.length);
+      extension.title.textContent = `未来 ${rows.length} 天`;
+      extension.status.textContent = rows.some(row => row.trend) ? '中长期趋势供参考' : '';
+      renderCurves();
+    } catch {
+      failed = true;
+      extension.status.textContent = '后续预报暂不可用，可点击右箭头重试';
+    } finally {
+      loading = false;
+      scrollState();
+    }
+  }
+
+  function scrollState() {
+    if (navigation) {
+      navigation[0].disabled = view.scrollLeft < 2;
+      navigation[1].disabled = remaining() <= 2 && (!hasMore() || loading);
+      const left = view.scrollLeft;
+      const right = left + view.clientWidth;
+      const selected = columns[active].button;
+      if (selected.offsetLeft + selected.offsetWidth <= left || selected.offsetLeft >= right) {
+        const next = columns.findIndex(({ button }) => button.offsetLeft + button.offsetWidth / 2 >= left);
+        if (next >= 0) select(next);
+      }
+    }
+  }
+  new ResizeObserver(() => { renderCurves(); scrollState(); }).observe(track);
+  view.addEventListener('scroll', () => {
+    const advancing = view.scrollLeft > lastLeft;
+    lastLeft = view.scrollLeft;
+    scrollState();
+    if (advancing && remaining() <= view.clientWidth * .28) void extend();
+  }, { passive: true });
+  navigation?.[0].addEventListener('click', () => view.scrollBy({ left: -pageDistance(), behavior: 'smooth' }));
+  navigation?.[1].addEventListener('click', async () => {
+    if (remaining() <= 2) await extend(true);
+    view.scrollBy({ left: pageDistance(), behavior: 'smooth' });
+  });
+  view.addEventListener('keydown', async event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const step = event.key === 'ArrowLeft' ? -1 : 1;
+    const index = active + step;
+    if (index >= rows.length) await extend(true);
+    select(Math.min(rows.length - 1, Math.max(0, index)), true);
+  });
+  if (extension) {
+    view.addEventListener('wheel', event => {
+      if (event.deltaX > 0 && remaining() <= 2) void extend();
+    }, { passive: true });
+  }
+
+  let drag;
+  let moved = false;
+  view.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'mouse' || event.button !== 0 ||
+        (view.scrollWidth <= view.clientWidth && !hasMore())) return;
+    drag = { id: event.pointerId, start: event.clientX, left: view.scrollLeft };
+    moved = false;
+  });
+  view.addEventListener('pointermove', event => {
+    if (!drag || drag.id !== event.pointerId || !event.buttons) return;
+    const distance = event.clientX - drag.start;
+    if (!moved && Math.abs(distance) < 6) return;
+    if (!moved) view.setPointerCapture(event.pointerId);
+    moved = true;
+    view.scrollLeft = drag.left - distance;
+    if (distance < 0 && remaining() <= 2) void extend();
+  });
+  view.addEventListener('pointerup', () => { drag = undefined; });
+  view.addEventListener('pointercancel', () => { drag = undefined; });
+  view.addEventListener('click', event => {
+    if (moved) { event.stopPropagation(); moved = false; }
+  }, true);
+}
+
+function hourSummary(row) {
+  if (solarNames[row.kind]) return `${clock.format(row.time)}  ${solarNames[row.kind]}`;
+  const time = row.kind === 'now' ? '现在' : clock.format(row.time);
+  const humidity = row.humidity === null || row.humidity === undefined ? ''
+    : ` · 湿度 ${String(row.humidity).replace('%', '')}%`;
+  const wind = row.wind ? ` · ${row.wind}` : '';
+  return `${time}  ${row.weather ?? weatherName(row.code)}  ${degrees(row.temp)}${humidity}${wind}`;
+}
+
+function daySummary(row) {
+  const label = row.weather || (row.code ? weatherName(row.code) : '天气现象暂缺');
+  const temperatures = Number.isFinite(row.low) || Number.isFinite(row.high)
+    ? `${degrees(row.low)} 至 ${degrees(row.high)}` : '气温暂缺';
+  return `${row.date.slice(5).replace('-', '/')}  ${row.weekday} · ${label} · ${temperatures}${row.trend ? ' · 趋势参考' : ''}`;
+}
+
+function formatPrecipitationTime(value, now) {
+  const time = clock.format(value);
+  const tomorrow = localDate.format(value) !== localDate.format(now);
+  return tomorrow ? `明天 ${time}` : time;
+}
+
+function precipitationText({ start, end, types }, now, through) {
+  const kind = types.length === 1 && types[0] === 'rain' ? '降雨'
+    : types.length === 1 && types[0] === 'snow' ? '降雪' : '降水';
+  const startText = start <= now ? `当前可能有${kind}` : `预计 ${formatPrecipitationTime(start, now)} 开始${kind}`;
+  const endText = end === null ? `截至 ${formatPrecipitationTime(through, now)} 尚无明确停止时间`
+    : `预计 ${formatPrecipitationTime(end, now)} 左右结束`;
+  return `${startText} · ${endText}`;
+}
+
+async function loadPrecipitation() {
+  const details = element('precipitation-details');
+  const source = element('precipitation-source');
+  const section = element('nearby-precipitation');
+  try {
+    const response = await fetch('/precipitation');
+    if (!response.ok) throw new Error();
+    const { configured, events, through, updated } = await response.json();
+    if (configured === false) { section.hidden = true; return; }
+    section.hidden = false;
+    const now = Date.now();
+    const active = events.filter(event => event.end === null || event.end > now);
+    const lines = active.length ? active.map(event => precipitationText(event, now, through))
+      : [`截至 ${formatPrecipitationTime(through, now)}，预计无降水`];
+    details.replaceChildren(...lines.map(line => paragraph('precipitation-time', line)));
+    source.textContent = updated === null ? '和风天气' : `和风天气 · ${clock.format(updated)} 更新`;
+  } catch {
+    section.hidden = false;
+    details.textContent = '分钟级降水预报暂不可用';
+    source.textContent = '和风天气';
+  }
+}
+
+async function load() {
+  const response = await fetch('/forecast');
+  const forecast = await response.json();
+  if (!response.ok) throw new Error(forecast.error ?? '暂时无法获取预报');
+  const { days, current, stale, fetched, sunTimes } = forecast;
+  if (Number.isFinite(current?.temp) && !stale) {
+    const reading = document.createElement('div');
+    reading.className = 'live-reading';
+    const temperature = document.createElement('strong');
+    temperature.textContent = degrees(current.temp);
+    reading.append(weatherIcon(current.code, { night: nightAt(fetched, sunTimes) }), temperature);
+    element('current').replaceChildren(reading, paragraph('observation', `${current.weather} · ${current.time}`));
+  }
+  element('status').textContent = stale
+    ? `更新失败，显示 ${localDate.format(fetched)} ${clock.format(fetched)} 获取的预报。` : '';
+  element('hourly').hidden = false;
+  element('daily').hidden = false;
+  forecastStrip(element('hours-strip'), timeline(forecast), {
+    detail: 'hour-detail', fill: hourlyColumn, summary: hourSummary, top: 18, bottom: 76,
+    series: [{ key: 'temp', name: 'hour-value', color: '#ffd17c' }],
+    navigation: [element('hours-back'), element('hours-next')],
+  });
+  const today = localDate.format(Date.now());
+  const tomorrow = localDate.format(Date.now() + 86400000);
+  const withWeekday = row => ({ ...row, weekday: row.date === today ? '今天' : row.date === tomorrow
+    ? '明天' : weekdays[new Date(row.date + 'T12:00:00Z').getUTCDay()] });
+  element('days-title').textContent = `未来 ${days.length} 天`;
+  if (days.length < 15) element('days-status').textContent = '部分预报暂不可用，可点击右箭头重试';
+  forecastStrip(element('days-strip'), days.map(withWeekday), {
+    detail: 'day-detail', fill: dailyColumn, summary: daySummary, top: 100, bottom: 170,
+    series: [{ key: 'high', name: 'high-value', color: '#ff926b' }, { key: 'low', name: 'low-value', color: '#73bbff' }],
+    navigation: [element('days-back'), element('days-next')],
+    extension: {
+      title: element('days-title'), status: element('days-status'),
+      async load(after) {
+        const response = await fetch('/forecast/days?' + new URLSearchParams({ date: days[0].date, after }));
+        if (!response.ok) throw new Error('后续日期加载失败');
+        return (await response.json()).map(withWeekday);
+      },
+    },
+  });
+}
+
+load().catch(error => { element('status').textContent = `暂时无法获取洪山预报。 ${error.message}`; });
+loadPrecipitation();
+setInterval(loadPrecipitation, 5 * 60 * 1000);
