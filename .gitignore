@@ -6,6 +6,7 @@
 /bridge/.build/
 qweather.json
 location.json
+/app/auto-cities.csv
 location.json.*.tmp
 hust_rain_alert*_state.json*
 .qweather-*.tmp

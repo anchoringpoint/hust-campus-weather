@@ -434,7 +434,7 @@ async function start() {
     element('status').textContent = '请选择城市或区县。';
     return;
   }
-  element('place-name').textContent = place.name;
+  element('place-name').textContent = place.label || place.name;
   element('place-region').textContent = place.region;
   if (place.longitude !== null && place.latitude !== null) {
     element('place-coordinates').textContent = `${place.longitude}°, ${place.latitude}°`;

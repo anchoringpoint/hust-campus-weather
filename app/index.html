@@ -56,26 +56,38 @@
     <footer>中国天气网 <span id="place-coordinates"></span></footer>
   </main>
   <dialog id="location-picker" aria-labelledby="location-heading">
-    <div class="location-heading"><h2 id="location-heading">选择城市或区县</h2><button id="close-location" type="button" aria-label="关闭">×</button></div>
-    <form id="location-search">
-      <label for="location-query">地名</label>
-      <input type="search" id="location-query" required maxlength="50" placeholder="例如 北京、深圳、浦东">
-      <button type="submit">搜索</button>
-    </form>
-    <ul id="location-results" aria-label="位置搜索结果"></ul>
-    <form id="location-choice">
-      <p id="picked-location"></p>
-      <details>
-        <summary>经纬度（可选）</summary>
-        <p>启用和风天气时会尝试匹配区县中心。也可填写具体位置的坐标。</p>
-        <div class="coordinates-input">
-          <label>经度<input id="location-longitude" type="number" step="any" min="-180" max="180"></label>
-          <label>纬度<input id="location-latitude" type="number" step="any" min="-90" max="90"></label>
-        </div>
-      </details>
-      <p id="location-status" role="status"></p>
-      <button type="submit" id="apply-location" disabled>使用此位置</button>
-    </form>
+    <div class="location-heading"><h2 id="location-heading">天气位置</h2><button id="close-location" type="button" aria-label="关闭">×</button></div>
+    <fieldset id="location-modes">
+      <legend>位置模式</legend>
+      <label><input type="radio" id="mode-automatic" name="location-mode" value="automatic">自动定位</label>
+      <label><input type="radio" id="mode-manual" name="location-mode" value="manual" checked>手动选择</label>
+    </fieldset>
+    <div id="automatic-location" hidden>
+      <p>使用 Windows 的 Wi-Fi、卫星或蜂窝定位，匹配附近的气象站。需要开启系统位置权限。</p>
+      <button type="button" id="use-automatic-location">定位并使用</button>
+    </div>
+    <div id="manual-location">
+      <form id="location-search">
+        <label for="location-query">地名</label>
+        <input type="search" id="location-query" required maxlength="50" placeholder="例如 北京、深圳、浦东">
+        <button type="submit">搜索</button>
+      </form>
+      <ul id="location-results" aria-label="位置搜索结果"></ul>
+      <form id="location-choice">
+        <p id="picked-location"></p>
+        <details>
+          <summary>地点名称和经纬度（可选）</summary>
+          <p>启用和风天气时会尝试匹配区县中心。也可填写具体位置的坐标。</p>
+          <label class="location-label">显示名称<input id="location-label" type="text" maxlength="80"></label>
+          <div class="coordinates-input">
+            <label>经度<input id="location-longitude" type="number" step="any" min="-180" max="180"></label>
+            <label>纬度<input id="location-latitude" type="number" step="any" min="-90" max="90"></label>
+          </div>
+        </details>
+        <button type="submit" id="apply-location" disabled>使用此位置</button>
+      </form>
+    </div>
+    <p id="location-status" role="status"></p>
   </dialog>
 </body>
 </html>

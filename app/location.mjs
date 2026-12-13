@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { matchStation, windowsPosition } from './automatic-location.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const locationPath = join(root, 'location.json');
@@ -45,6 +46,8 @@ export async function readLocation() {
   return {
     id: stored.id, name: stored.name,
     region: cleanName(stored.region) ? stored.region : '',
+    label: cleanName(stored.label) ? stored.label : '',
+    mode: stored.mode === 'automatic' ? 'automatic' : 'manual',
     ...(coordinates(stored.longitude, stored.latitude) ?? { longitude: null, latitude: null }),
   };
 }
@@ -111,22 +114,46 @@ function applyLocation(location) {
   });
 }
 
+async function automaticLocation(current) {
+  const { longitude, latitude } = await windowsPosition();
+  const point = coordinates(longitude, latitude);
+  if (!point) throw new Error('Windows 返回的位置无效。');
+  const station = await matchStation(longitude, latitude, current?.mode === 'automatic' ? current : null);
+  if (station.id !== current?.id) {
+    const listed = await searchLocations(station.name);
+    if (!listed.some(option => option.id === station.id)) throw new Error('中国天气网暂无法匹配此位置，请手动选择。');
+  }
+  if (current?.mode === 'automatic' && station.id === current.id &&
+      Math.abs(longitude - Number(current.longitude)) < 0.02 &&
+      Math.abs(latitude - Number(current.latitude)) < 0.02) return current;
+  return { ...station, ...point, mode: 'automatic', label: '' };
+}
+
+async function manualLocation(input, current) {
+  const candidate = candidates.get(input.id) ?? (input.id === current?.id ? current : null);
+  if (!candidate) throw new Error('请先搜索并选择城市或区县');
+  const hasCoordinates = String(input.longitude ?? '').trim() || String(input.latitude ?? '').trim();
+  let point = coordinates(input.longitude, input.latitude);
+  if (hasCoordinates && !point) throw new Error('请输入有效的经度和纬度');
+  if (!point && candidate.id === current?.id) point = coordinates(current.longitude, current.latitude);
+  if (!point) {
+    const credentials = await qweatherConfig().catch(() => null);
+    if (credentials) point = await lookupCoordinates(candidate, credentials).catch(() => null);
+  }
+  const label = String(input.label ?? (input.id === current?.id ? current.label : '')).trim();
+  if (label && !cleanName(label)) throw new Error('请输入有效的地点名称。');
+  return { ...candidate, ...(point ?? { longitude: null, latitude: null }), mode: 'manual', label };
+}
+
 export function saveLocation(input) {
   if (saving) throw new Error('正在保存位置，请稍候');
+  if (!input || ![undefined, 'manual', 'automatic'].includes(input.mode)) throw new Error('位置模式无效');
   saving = (async () => {
     const current = await readLocation();
-    const candidate = candidates.get(input?.id) ?? (input?.id === current?.id ? current : null);
-    if (!candidate) throw new Error('请先搜索并选择城市或区县');
-    const hasCoordinates = String(input.longitude ?? '').trim() || String(input.latitude ?? '').trim();
-    let point = coordinates(input.longitude, input.latitude);
-    if (hasCoordinates && !point) throw new Error('请输入有效的经度和纬度');
-    if (!point && candidate.id === current?.id) point = coordinates(current.longitude, current.latitude);
-    if (!point) {
-      const credentials = await qweatherConfig().catch(() => null);
-      if (credentials) point = await lookupCoordinates(candidate, credentials).catch(() => null);
-    }
-    const location = { ...candidate, ...(point ?? { longitude: null, latitude: null }) };
-    if (current && ['id', 'name', 'region', 'longitude', 'latitude'].every(key => current[key] === location[key])) return current;
+    if (input.refresh === true && current?.mode !== 'automatic') return current;
+    const location = input.mode === 'automatic' ? await automaticLocation(current) : await manualLocation(input, current);
+    if (current && ['id', 'name', 'region', 'label', 'mode', 'longitude', 'latitude']
+      .every(key => current[key] === location[key])) return current;
     await applyLocation(location);
     return location;
   })().finally(() => { saving = undefined; });

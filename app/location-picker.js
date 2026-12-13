@@ -6,6 +6,12 @@ async function readResponse(response) {
   return value;
 }
 
+async function updateLocation(selection) {
+  return readResponse(await fetch('/location', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(selection),
+  }));
+}
+
 export function setupLocationPicker(current) {
   const dialog = byId('location-picker');
   const search = byId('location-search');
@@ -16,6 +22,11 @@ export function setupLocationPicker(current) {
   const apply = byId('apply-location');
   const longitude = byId('location-longitude');
   const latitude = byId('location-latitude');
+  const label = byId('location-label');
+  const modeChoices = byId('location-modes');
+  const automaticMode = byId('mode-automatic');
+  const useAutomatic = byId('use-automatic-location');
+  const autoChecked = 'automatic-location-checked';
   let selected = current;
   let searchCounter = 0;
   let saving = false;
@@ -24,16 +35,24 @@ export function setupLocationPicker(current) {
     selected = place;
     longitude.value = place?.id === current?.id ? (current?.longitude ?? '') : '';
     latitude.value = place?.id === current?.id ? (current?.latitude ?? '') : '';
-    summary.textContent = place ? [place.name, place.region].filter(Boolean).join(' · ') : '请选择搜索结果';
+    label.value = place?.id === current?.id ? (current?.label ?? '') : '';
+    summary.textContent = place ? [place.label || place.name, place.region].filter(Boolean).join(' · ') : '请选择搜索结果';
     apply.disabled = !place;
     for (const button of results.querySelectorAll('button')) {
       button.setAttribute('aria-pressed', String(button.dataset.city === place?.id));
     }
   }
+  function showMode() {
+    byId('automatic-location').hidden = !automaticMode.checked;
+    byId('manual-location').hidden = automaticMode.checked;
+    status.textContent = '';
+  }
   const open = () => {
     dialog.showModal();
-    searchInput.focus();
+    if (automaticMode.checked) useAutomatic.focus();
+    else searchInput.focus();
   };
+  modeChoices.addEventListener('change', showMode);
   byId('change-location').addEventListener('click', open);
   byId('close-location').addEventListener('click', () => { if (!saving) dialog.close(); });
   dialog.addEventListener('cancel', event => { if (saving) event.preventDefault(); });
@@ -63,24 +82,43 @@ export function setupLocationPicker(current) {
       if (run === searchCounter) status.textContent = error.message;
     }
   });
-  byId('location-choice').addEventListener('submit', async event => {
-    event.preventDefault();
-    if (saving || !selected) return;
+  async function save(selection, message) {
+    if (saving) return;
     saving = true;
     apply.disabled = true;
-    status.textContent = '正在应用位置…';
+    useAutomatic.disabled = true;
+    modeChoices.disabled = true;
+    status.textContent = message;
     try {
-      await readResponse(await fetch('/location', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: selected.id, longitude: longitude.value, latitude: latitude.value }),
-      }));
+      await updateLocation(selection);
+      if (selection.mode === 'automatic') sessionStorage.setItem(autoChecked, 'yes');
+      else sessionStorage.removeItem(autoChecked);
       window.location.reload();
     } catch (error) {
       status.textContent = error.message;
       saving = false;
-      apply.disabled = false;
+      apply.disabled = !selected;
+      useAutomatic.disabled = false;
+      modeChoices.disabled = false;
     }
+  }
+  byId('location-choice').addEventListener('submit', event => {
+    event.preventDefault();
+    if (!selected) return;
+    void save({ mode: 'manual', id: selected.id, label: label.value,
+      longitude: longitude.value, latitude: latitude.value }, '正在应用位置…');
   });
+  useAutomatic.addEventListener('click', () => void save({ mode: 'automatic' }, '正在获取 Windows 位置…'));
+  if (current?.mode === 'automatic') automaticMode.checked = true;
+  showMode();
   select(current);
   if (!current) open();
+  if (current?.mode === 'automatic' && !sessionStorage.getItem(autoChecked)) {
+    sessionStorage.setItem(autoChecked, 'yes');
+    updateLocation({ mode: 'automatic', refresh: true }).then(place => {
+      if (place?.mode === 'automatic' && ['id', 'longitude', 'latitude'].some(key => place[key] !== current[key])) {
+        window.location.reload();
+      }
+    }).catch(() => {});
+  }
 }
