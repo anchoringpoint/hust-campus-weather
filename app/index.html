@@ -15,7 +15,7 @@
     <header>
       <div class="place-header">
         <div class="place-title"><h1 id="place-name">任务栏天气</h1><button type="button" id="change-location">更换位置</button></div>
-        <p id="place-region"></p>
+        <div class="place-meta"><p id="place-region"></p><button type="button" id="open-qweather-settings">和风天气设置</button></div>
       </div>
       <div id="current" aria-live="polite"></div>
     </header>
@@ -88,6 +88,26 @@
       </form>
     </div>
     <p id="location-status" role="status"></p>
+  </dialog>
+  <dialog id="qweather-settings" aria-labelledby="qweather-heading">
+    <div class="location-heading"><h2 id="qweather-heading">和风天气设置</h2><button id="close-qweather-settings" type="button" aria-label="关闭">×</button></div>
+    <p id="qweather-config-state"></p>
+    <form id="qweather-settings-form" method="dialog">
+      <label for="qweather-host">API Host</label>
+      <input id="qweather-host" type="text" required maxlength="260" spellcheck="false" autocomplete="off" placeholder="控制台显示的 API Host">
+      <label for="qweather-key">API Key</label>
+      <input id="qweather-key" type="password" required maxlength="128" autocomplete="new-password">
+      <div class="settings-actions">
+        <button type="submit" id="save-qweather-settings">验证并保存</button>
+        <a href="https://console.qweather.com/" target="_blank" rel="noopener noreferrer">和风天气控制台</a>
+      </div>
+    </form>
+    <div class="settings-actions alert-actions">
+      <button type="button" id="preview-rain-alert">预览雨雪提醒</button>
+      <button type="button" id="test-rain-alert">发送测试通知</button>
+    </div>
+    <p id="qweather-settings-status" role="status"></p>
+    <output id="rain-alert-preview" aria-live="polite" hidden></output>
   </dialog>
 </body>
 </html>

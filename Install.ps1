@@ -3,7 +3,6 @@
 param(
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'Programs\HustCampusWeather'),
     [string]$PackageDirectory,
-    [string]$QWeatherHost,
     [switch]$SkipQWeather,
     [switch]$SkipStartup,
     [switch]$NoLaunch
@@ -15,7 +14,6 @@ if (!$PackageDirectory) { $PackageDirectory = Join-Path $PSScriptRoot 'packages'
 $root = [IO.Path]::GetFullPath($InstallRoot)
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'dependencies.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $exe = Join-Path $root 'TrafficMonitor.exe'
-$appConfig = Join-Path $root 'qweather.json'
 $marker = Join-Path $root '.hust-campus-weather'
 $taskName = 'HustCampusWeather-RainAlert'
 $utf8 = [Text.UTF8Encoding]::new($true)
@@ -152,8 +150,8 @@ icon_style = blue
 node = $node
 arguments = -- "$entry"
 "@ | Set-Content -LiteralPath (Join-Path $plugins 'campus-weather.ini') -Encoding Unicode
-        Set-Content -LiteralPath (Join-Path $stage '.hust-campus-weather') -Value 'hust-campus-weather/3' -Encoding ascii
-        foreach ($file in 'TrafficMonitor.exe','RainAlert.ps1','Apply-Location.ps1','NativeMonitor.ps1','app\Locate-Windows.ps1','plugins\CampusWeather.dll','plugins\vendor\WeatherPro.dll','runtime\node.exe') {
+        Set-Content -LiteralPath (Join-Path $stage '.hust-campus-weather') -Value 'hust-campus-weather/4' -Encoding ascii
+        foreach ($file in 'TrafficMonitor.exe','RainAlert.ps1','Apply-Location.ps1','NativeMonitor.ps1','app\Locate-Windows.ps1','app\Write-QWeather.ps1','plugins\CampusWeather.dll','plugins\vendor\WeatherPro.dll','runtime\node.exe') {
             Unblock-File -LiteralPath (Join-Path $stage $file)
         }
         [IO.Directory]::Move($stage, $root)
@@ -178,7 +176,7 @@ function Upgrade-Files {
         'Apply-Location.ps1' = Join-Path $PSScriptRoot 'Apply-Location.ps1'
         'NativeMonitor.ps1' = Join-Path $PSScriptRoot 'NativeMonitor.ps1'
     }
-    foreach ($name in 'index.html','style.css','chart.js','weather-icons.js','manifest.webmanifest','precipitation.mjs','server.mjs','location.mjs','location-picker.js','automatic-location.mjs','Locate-Windows.ps1') {
+    foreach ($name in 'index.html','style.css','chart.js','weather-icons.js','manifest.webmanifest','precipitation.mjs','server.mjs','location.mjs','location-picker.js','automatic-location.mjs','Locate-Windows.ps1','Write-QWeather.ps1','qweather-settings.js','qweather-settings.mjs') {
         $files.Add("app\$name", (Join-Path $PSScriptRoot "app\$name"))
     }
     $bak = @{}
@@ -191,7 +189,7 @@ function Upgrade-Files {
             Copy-Item -LiteralPath $files[$file] -Destination $destination -Force
             Unblock-File -LiteralPath $destination
         }
-        Set-Content -LiteralPath $marker -Value 'hust-campus-weather/3' -Encoding ascii
+        Set-Content -LiteralPath $marker -Value 'hust-campus-weather/4' -Encoding ascii
     } catch {
         foreach ($destination in $bak.Keys) {
             if ($null -eq $bak[$destination]) { [IO.File]::Delete($destination) }
@@ -200,45 +198,6 @@ function Upgrade-Files {
         throw
     } finally {
         if ($restart) { Start-NativeWeatherMonitor $root }
-    }
-}
-
-function Set-CredentialPermissions([string]$Path) {
-    $owner = [Security.Principal.WindowsIdentity]::GetCurrent().User
-    $security = [Security.AccessControl.FileSecurity]::new()
-    $security.SetAccessRuleProtection($true, $false)
-    foreach ($identity in $owner, ([Security.Principal.SecurityIdentifier]::new('S-1-5-18')), ([Security.Principal.SecurityIdentifier]::new('S-1-5-32-544'))) {
-        $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($identity, 'FullControl', 'Allow'))
-    }
-    Set-Acl -LiteralPath $Path -AclObject $security
-}
-
-function Configure-QWeather([string]$ApiHost) {
-    if (!$ApiHost -and (Test-Path -LiteralPath $appConfig -PathType Leaf)) { return }
-    if (!$ApiHost) { $ApiHost = Read-Host '可选配置 · 输入和风天气 API Host，直接回车跳过' }
-    $ApiHost = $ApiHost.Trim()
-    if (!$ApiHost) { return }
-    if ($ApiHost -notmatch '^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+qweatherapi\.com$') {
-        throw '请输入控制台显示的和风天气域名'
-    }
-    $secure = Read-Host '输入和风天气 API Key' -AsSecureString
-    $key = [Net.NetworkCredential]::new('', $secure).Password.Trim()
-    $secure.Dispose()
-    if ($key -cnotmatch '^[A-Za-z0-9_-]{16,128}$') { throw 'API Key 格式无效' }
-    $temporary = Join-Path $root ('.qweather-' + [Guid]::NewGuid().ToString('N') + '.tmp')
-    try {
-        [IO.File]::WriteAllText($temporary, '', $utf8)
-        Set-CredentialPermissions $temporary
-        [IO.File]::WriteAllText($temporary, (@{ apiHost = $ApiHost; apiKey = $key } | ConvertTo-Json), $utf8)
-        if ([IO.File]::Exists($appConfig)) {
-            [IO.File]::Replace($temporary, $appConfig, [System.Management.Automation.Language.NullString]::Value)
-        } else {
-            [IO.File]::Move($temporary, $appConfig)
-        }
-        Set-CredentialPermissions $appConfig
-        Write-Host '和风天气配置已保存。'
-    } finally {
-        [IO.File]::Delete($temporary)
     }
 }
 
@@ -283,15 +242,14 @@ try {
     }
     if (Test-Path -LiteralPath $root) {
         $current = if (Test-Path -LiteralPath $marker -PathType Leaf) { (Get-Content $marker -Raw).Trim() } else { '' }
-        if ($current -notin 'hust-campus-weather/1','hust-campus-weather/2','hust-campus-weather/3' -or !(Test-Path -LiteralPath $exe)) {
+        if ($current -notin 'hust-campus-weather/1','hust-campus-weather/2','hust-campus-weather/3','hust-campus-weather/4' -or !(Test-Path -LiteralPath $exe)) {
             throw '安装目录已有其他内容，请使用一个新的安装目录。'
         }
-        if ($current -ne 'hust-campus-weather/3') { Upgrade-Files }
+        if ($current -ne 'hust-campus-weather/4') { Upgrade-Files }
     } else {
         Write-Host '正在安装任务栏天气…'
         Install-Files
     }
-    if (!$SkipQWeather) { Configure-QWeather $QWeatherHost }
     $otherMonitor = Get-Process TrafficMonitor -ErrorAction SilentlyContinue | Where-Object { $_.Path -ne $exe }
     if (!$SkipStartup) {
         if ($otherMonitor) {
@@ -301,7 +259,7 @@ try {
             if (!(Test-Path -LiteralPath $runKey)) { New-Item -Path $runKey | Out-Null }
             Set-ItemProperty -LiteralPath $runKey -Name HustCampusWeather -Value ('"{0}"' -f $exe) -Type String
         }
-        if (Test-Path -LiteralPath $appConfig -PathType Leaf) { Register-RainAlert }
+        Register-RainAlert
     }
     if (!$NoLaunch -and !$otherMonitor -and !(Get-Process TrafficMonitor -ErrorAction SilentlyContinue)) {
         Start-NativeWeatherMonitor $root

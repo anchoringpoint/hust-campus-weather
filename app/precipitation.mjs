@@ -1,4 +1,5 @@
-import { coordinates, lookupCoordinates, qweatherConfig } from './location.mjs';
+import { coordinates, lookupCoordinates } from './location.mjs';
+import { qweatherChangedAt, qweatherConfig } from './qweather-settings.mjs';
 
 const step = 5 * 60 * 1000;
 const horizon = 24 * step;
@@ -69,7 +70,7 @@ async function downloadPrecipitation(location) {
 }
 
 export async function getPrecipitation(location) {
-  const key = [location.id, location.longitude, location.latitude].join(':');
+  const key = [location.id, location.longitude, location.latitude, qweatherChangedAt].join(':');
   let item = cached.get(key);
   if (!item || Date.now() - item.at >= step) {
     if (!pending.has(key)) {

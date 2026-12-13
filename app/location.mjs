@@ -3,10 +3,10 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { matchStation, windowsPosition } from './automatic-location.mjs';
+import { qweatherConfig } from './qweather-settings.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const locationPath = join(root, 'location.json');
-const credentialsPath = join(root, 'qweather.json');
 const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 const candidates = new Map();
 let saving;
@@ -16,7 +16,6 @@ const chinaWeatherHeaders = {
   Referer: 'https://www.weather.com.cn/',
 };
 const idPattern = /^101\d{6}$/;
-const hostPattern = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+qweatherapi\.com$/i;
 const cleanName = value => typeof value === 'string' && /^[^\r\n=\[\]\u0000-\u001f]{1,80}$/.test(value);
 const normalizedName = name => name.replace(/[市县区旗]$/, '');
 
@@ -50,17 +49,6 @@ export async function readLocation() {
     mode: stored.mode === 'automatic' ? 'automatic' : 'manual',
     ...(coordinates(stored.longitude, stored.latitude) ?? { longitude: null, latitude: null }),
   };
-}
-
-export async function qweatherConfig() {
-  const stored = await readJson(credentialsPath);
-  if (!stored) return null;
-  const apiHost = String(stored.apiHost ?? '').trim();
-  const apiKey = String(stored.apiKey ?? '').trim();
-  if (!hostPattern.test(apiHost) || !/^[A-Za-z0-9_-]{16,128}$/.test(apiKey)) {
-    throw new Error('和风天气凭据无效');
-  }
-  return { apiHost, apiKey };
 }
 
 export async function lookupCoordinates(location, credentials) {

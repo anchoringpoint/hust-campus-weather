@@ -1,5 +1,6 @@
 import { dailyIcon, weatherIcon, weatherName } from './weather-icons.js';
 import { setupLocationPicker } from './location-picker.js';
+import { setupQweatherSettings } from './qweather-settings.js';
 
 const element = id => document.getElementById(id);
 const clock = new Intl.DateTimeFormat('zh-CN', {
@@ -308,7 +309,9 @@ function precipitationText({ start, end, types }, now, through) {
   return `${startText} · ${endText}`;
 }
 
+let precipitationRequest = 0;
 async function loadPrecipitation(place) {
+  const request = ++precipitationRequest;
   const details = element('precipitation-details');
   const source = element('precipitation-source');
   const section = element('nearby-precipitation');
@@ -316,6 +319,7 @@ async function loadPrecipitation(place) {
     const response = await fetch('/precipitation?' + new URLSearchParams({ city: place.id }));
     if (!response.ok) throw new Error();
     const { configured, needsCoordinates, events, through, updated } = await response.json();
+    if (request !== precipitationRequest) return;
     if (configured === false) { section.hidden = true; return; }
     section.hidden = false;
     if (needsCoordinates) {
@@ -330,6 +334,7 @@ async function loadPrecipitation(place) {
     details.replaceChildren(...lines.map(line => paragraph('precipitation-time', line)));
     source.textContent = updated === null ? '和风天气' : `和风天气 · ${clock.format(updated)} 更新`;
   } catch {
+    if (request !== precipitationRequest) return;
     section.hidden = false;
     details.textContent = '分钟级降水预报暂不可用';
     source.textContent = '和风天气';
@@ -407,13 +412,19 @@ async function load(place, snapshot) {
     return response.ok ? response.json() : null;
   }
 
+  async function refreshHours() {
+    hourly = await get('hourly') ?? hourly;
+    showHours();
+    showCurrent();
+  }
+
   status.textContent = reading || hourly || daily ? '正在更新天气…' : '正在获取天气预报…';
   showCurrent();
   showHours();
   showDays();
   await Promise.allSettled([
     get('current').then(value => { reading = value ?? reading; showCurrent(); showHours(); }),
-    get('hourly').then(value => { hourly = value ?? hourly; showHours(); showCurrent(); }),
+    refreshHours(),
     get('daily').then(value => { daily = value ?? daily; showDays(); }),
   ]);
   const unavailable = [
@@ -423,6 +434,7 @@ async function load(place, snapshot) {
   ].filter(Boolean);
   status.textContent = unavailable.length ? `${unavailable.join('、')}暂不可用`
     : hourly.cached || daily.cached ? '部分预报显示本地缓存。' : '';
+  return refreshHours;
 }
 
 async function start() {
@@ -431,6 +443,7 @@ async function start() {
   const { location: place, snapshot } = await response.json();
   setupLocationPicker(place);
   if (!place) {
+    setupQweatherSettings(false, () => {});
     element('status').textContent = '请选择城市或区县。';
     return;
   }
@@ -441,7 +454,12 @@ async function start() {
   }
   loadPrecipitation(place);
   setInterval(() => loadPrecipitation(place), 5 * 60 * 1000);
-  await load(place, snapshot);
+  const loaded = load(place, snapshot);
+  setupQweatherSettings(true, () => {
+    void loadPrecipitation(place);
+    void loaded.then(refreshHours => refreshHours()).catch(() => {});
+  });
+  await loaded;
 }
 
 start().catch(error => { element('status').textContent = `暂时无法获取预报。 ${error.message}`; });

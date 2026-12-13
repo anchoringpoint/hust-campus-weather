@@ -27,7 +27,7 @@
 需要 **Windows 11 x64** 和 **Microsoft Edge**。首次缺少 Microsoft Visual C++ x64 运行库时，安装程序会请求管理员授权。
 
 1. 在 [发布页](../../releases/latest) 下载 `TaskbarWeather-Windows-x64.zip`，并解压整个压缩包。
-2. 双击 **Install.cmd**。直接回车即可跳过和风天气配置，使用中国天气网。
+2. 双击 **Install.cmd** 完成安装。
 3. 在小窗选择「自动定位」或「手动选择」。以后可随时点「更换位置」切换。
 
 发布包包含固定版本的 TrafficMonitor Lite、WeatherPro 和便携 Node.js。安装程序会校验这些安装包的 SHA-256。直接从仓库源代码安装时，安装程序会从上游下载相同版本。
@@ -41,21 +41,11 @@
 
 ## 和风天气
 
-安装时可填写自己的 **API Host** 和 **API Key**。Host 填控制台显示的域名，密钥在输入时隐藏。以后也可运行安装程序补充配置。
+在天气小窗点击「和风天气设置」，填入控制台显示的 **API Host** 和 **API Key**，再点击「验证并保存」。保存后小窗立即刷新预报。升级后可以直接使用之前保存的配置。 [和风天气开发控制台](https://console.qweather.com/) [API Key 文档](https://dev.qweather.com/docs/configuration/authentication/)
 
 小窗打开时查询分钟级降水，开启期间每 5 分钟更新。提醒脚本每小时查询，检查未来 5 小时的天气现象和降水概率，遇到新一轮降水或强度升级时提醒。分钟级开始和停止提示采用独立去重。
 
-配置保存在安装目录内的 `qweather.json`，所选位置保存在 `location.json`。和风天气会尝试为所选城市匹配坐标；需要精确到某个地点时，可在位置选择框里手动填写经纬度。
-
-```powershell
-# 预览下一次真实提醒
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\HustCampusWeather\RainAlert.ps1" -DryRun
-
-# 发送一次 Windows 测试通知，使用单独的测试状态
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\HustCampusWeather\RainAlert.ps1" -ForceTest
-```
-
-配置入口见 [和风天气开发控制台](https://console.qweather.com/)和 [API Key 文档](https://dev.qweather.com/docs/configuration/authentication/)。
+在同一设置页可点击「预览雨雪提醒」查看当前会触发的提醒，或点击「发送测试通知」检查 Windows 通知。密钥保存在本机。和风天气会尝试为所选城市匹配坐标，也可在「更换位置」中填写具体经纬度。
 
 ## 本地构建
 

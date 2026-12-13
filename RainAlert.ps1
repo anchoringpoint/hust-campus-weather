@@ -2,6 +2,7 @@
 param(
     [switch]$DryRun,
     [switch]$ForceTest,
+    [switch]$TestNotification,
     [ValidateSet('Rain', 'RainShift', 'Severe', 'Clear', 'Minute', 'MinuteEnding')]
     [string]$TestScenario = 'Rain'
 )
@@ -9,12 +10,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $culture = [Globalization.CultureInfo]::InvariantCulture
 $utf8 = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $utf8
 $newLine = [Environment]::NewLine
 $chinaZone = [TimeZoneInfo]::FindSystemTimeZoneById('China Standard Time')
 $title = '雨雪提醒'
 $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
 $now = [DateTimeOffset]::UtcNow
 $placePath = Join-Path $PSScriptRoot 'location.json'
+$configPath = Join-Path $PSScriptRoot 'qweather.json'
 
 function Read-SelectedPlace {
     if (![IO.File]::Exists($placePath)) { return $null }
@@ -243,6 +246,15 @@ function Get-TestForecast([string]$Scenario, [DateTimeOffset]$Now) {
 
 $lock = $null
 try {
+    if ($TestNotification) {
+        $shown = Show-WeatherNotice $title '这是一条来自任务栏天气的测试通知。'
+        @{ posted = $true; bannerShown = $shown } | ConvertTo-Json -Compress
+        exit 0
+    }
+    if (!$ForceTest -and ![IO.File]::Exists($configPath)) {
+        if ($DryRun) { Write-Output '请先在天气小窗配置和风天气' }
+        exit 0
+    }
     $place = $null
     $point = $null
     $stateName = 'hust_rain_alert_test_state.json'
@@ -272,11 +284,11 @@ try {
     if ($ForceTest) {
         $hourlyData, $minuteData = Get-TestForecast $TestScenario $now
     } else {
-        $settings = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'qweather.json'), $utf8) | ConvertFrom-Json
+        $settings = [IO.File]::ReadAllText($configPath, $utf8) | ConvertFrom-Json
         $apiHost = ([string]$settings.apiHost).Trim()
         $key = ([string]$settings.apiKey).Trim()
         if ($apiHost -notmatch '^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+qweatherapi\.com$' -or
-            $key -cnotmatch '^[A-Za-z0-9_-]{16,128}$') { throw '请通过 Install.cmd 配置有效的和风天气 API Host 和密钥' }
+            $key -cnotmatch '^[A-Za-z0-9_-]{16,128}$') { throw '请在天气小窗配置有效的和风天气 API Host 和密钥' }
         if (!$point) {
             $lookup = Get-Weather $apiHost '/geo/v2/city/lookup' $key "location=$($place.id)&range=cn&lang=zh"
             $expectedName = $place.name -replace '[市县区旗]$', ''

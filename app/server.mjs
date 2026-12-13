@@ -5,7 +5,8 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPrecipitation } from './precipitation.mjs';
-import { coordinates, lookupCoordinates, qweatherConfig, readLocation, saveLocation, searchLocations } from './location.mjs';
+import { coordinates, lookupCoordinates, readLocation, saveLocation, searchLocations } from './location.mjs';
+import { alertAction, qweatherChangedAt, qweatherConfig, qweatherSettingsStatus, saveQweatherSettings } from './qweather-settings.mjs';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const address = '127.0.0.1';
@@ -34,6 +35,7 @@ const routes = new Map([
   ['/style.css', ['style.css', 'text/css; charset=utf-8']],
   ['/chart.js', ['chart.js', 'text/javascript; charset=utf-8']],
   ['/location-picker.js', ['location-picker.js', 'text/javascript; charset=utf-8']],
+  ['/qweather-settings.js', ['qweather-settings.js', 'text/javascript; charset=utf-8']],
   ['/weather-icons.js', ['weather-icons.js', 'text/javascript; charset=utf-8']],
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/icon-192.png', ['icon-192.png', 'image/png']],
@@ -222,7 +224,7 @@ async function readSnapshot(location, now) {
       ? { hours, sunTimes: stored.sunTimes ?? [], fetched: hourlyAt, cached: true } : null,
     daily: now - daysAt <= dayMs && Array.isArray(stored.days) && stored.days[0]?.date === today
       ? { days: stored.days, fetched: daysAt, cached: true } : null,
-    fresh: stored.version === 4 && now - stored.fetched < refreshMs &&
+    fresh: stored.version === 4 && stored.fetched >= qweatherChangedAt && now - stored.fetched < refreshMs &&
       stored.hours?.[0]?.time === hours[0].time &&
       [currentAt, hourlyAt, daysAt].every(at => now - at < refreshMs),
   };
@@ -264,7 +266,9 @@ const pending = new Map();
 function forecastRun(location) {
   const city = location.id;
   const key = forecastKey(location);
-  if (pending.has(key)) return pending.get(key);
+  const revision = qweatherChangedAt;
+  const runKey = `${key}:${revision}`;
+  if (pending.has(runKey)) return pending.get(runKey);
   const now = Date.now();
   const previous = readSnapshot(location, now);
   const part = (name, refresh) => previous.then(async snapshot => {
@@ -279,7 +283,8 @@ function forecastRun(location) {
     const forecast = { version: 4, locationKey: key, fetched: now, current: reading?.current ?? null,
       hours: timeline?.hours ?? hourSlots(now), sunTimes: timeline?.sunTimes ?? [], days: outlook?.days ?? [],
       currentAt: reading?.fetched ?? 0, hourlyAt: timeline?.fetched ?? 0, daysAt: outlook?.fetched ?? 0 };
-    if (!(await previous).fresh && (reading || outlook || forecast.hours.some(row => row.temp !== null))) {
+    if (!(await previous).fresh && revision === qweatherChangedAt &&
+        (reading || outlook || forecast.hours.some(row => row.temp !== null))) {
       const path = join(directory, `forecast-${city}.json`);
       const temporary = `${path}.${process.pid}.${now}.tmp`;
       await writeFile(temporary, JSON.stringify(forecast))
@@ -287,9 +292,9 @@ function forecastRun(location) {
         .catch(() => rm(temporary, { force: true }).catch(() => {}));
     }
     return forecast;
-  }).finally(() => pending.delete(key));
+  }).finally(() => pending.delete(runKey));
   const run = { current, hourly, daily, complete };
-  pending.set(key, run);
+  pending.set(runKey, run);
   return run;
 }
 
@@ -310,16 +315,25 @@ function sendJson(response, status, value) {
   response.end(JSON.stringify(value));
 }
 
-async function locationInput(request) {
+async function jsonInput(request) {
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 4096) throw new Error('位置请求过大');
+    if (size > 4096) throw new Error('请求过大');
     chunks.push(chunk);
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new Error('请求格式无效');
+  }
 }
+
+const writeRoutes = new Map([
+  ['/location', saveLocation], ['/settings/qweather', saveQweatherSettings],
+  ['/settings/qweather/alert', input => alertAction(input?.action)],
+]);
 
 const server = createServer(async (request, response) => {
   if (request.headers.host !== `${address}:${port}`) {
@@ -328,17 +342,18 @@ const server = createServer(async (request, response) => {
   }
   try {
     const { pathname, searchParams } = new URL(request.url, origin);
-    if (pathname === '/location' && request.method === 'POST') {
+    if (writeRoutes.has(pathname) && request.method === 'POST') {
       if (request.headers.origin !== origin || request.headers['content-type'] !== 'application/json') {
-        return sendJson(response, 403, { error: '不允许从其他页面修改位置' });
+        return sendJson(response, 403, { error: '请从天气小窗操作' });
       }
-      return sendJson(response, 200, await saveLocation(await locationInput(request)));
+      return sendJson(response, 200, await writeRoutes.get(pathname)(await jsonInput(request)));
     }
     if (request.method !== 'GET') return response.writeHead(405).end();
     if (pathname === '/locations') {
       return sendJson(response, 200, await searchLocations(searchParams.get('q')?.trim()));
     }
     if (pathname === '/location') return sendJson(response, 200, await readLocation());
+    if (pathname === '/settings/qweather') return sendJson(response, 200, await qweatherSettingsStatus());
     if (pathname === '/startup') {
       const location = await readLocation();
       return sendJson(response, 200, { location, snapshot: location ? await readSnapshot(location, Date.now()) : {} });
