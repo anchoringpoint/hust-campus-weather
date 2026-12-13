@@ -51,6 +51,15 @@ async function download(url) {
   return response.text();
 }
 
+function hourSlots(now, forecast = []) {
+  const start = Math.ceil(now / 3600000) * 3600000;
+  const points = new Map(forecast.map(point => [point.time, point]));
+  return Array.from({ length: 24 }, (_, index) => {
+    const time = start + index * 3600000;
+    return points.get(time) ?? { time, temp: null, code: null, humidity: null };
+  });
+}
+
 function parseHours(html, now) {
   const encoded = html.match(/var\s+hour3data\s*=\s*(\[\[.*?\]\]);/s)?.[1];
   if (!encoded) throw new Error('缺少逐小时预报');
@@ -59,14 +68,8 @@ function parseHours(html, now) {
     .map(({ jf, jb, ja, je }) => ({
       time: Date.parse(`${jf.slice(0, 4)}-${jf.slice(4, 6)}-${jf.slice(6, 8)}T${jf.slice(8)}:00:00+08:00`),
       temp: Number(jb), code: ja, humidity: /^\d{1,3}$/.test(je) && Number(je) <= 100 ? Number(je) : null,
-    }))
-    .sort((a, b) => a.time - b.time);
-  const start = Math.ceil(now / 3600000) * 3600000;
-  const upcoming = hours.filter(({ time }) => time >= start && time < start + 24 * 3600000);
-  if (upcoming.length !== 24 || upcoming.some(({ time }, i) => time !== start + i * 3600000)) {
-    throw new Error('未来 24 小时预报不完整');
-  }
-  return upcoming;
+    }));
+  return hourSlots(now, hours);
 }
 
 function parseSunTimes(html, now) {
@@ -179,8 +182,9 @@ async function updateForecast() {
         time: current.time, humidity: current.SD, wind: [current.WD, current.WS].join(' ') };
     }),
   ]);
-  if (hourly.status === 'fulfilled' && daily.status === 'fulfilled') {
-    const forecast = { version: 2, fetched: now, ...hourly.value, days: daily.value,
+  if (daily.status === 'fulfilled') {
+    const timeline = hourly.status === 'fulfilled' ? hourly.value : { hours: hourSlots(now), sunTimes: [] };
+    const forecast = { version: 2, fetched: now, ...timeline, days: daily.value,
       current: realtime.status === 'fulfilled' ? realtime.value : null };
     const temporary = `${cachePath}.${process.pid}.tmp`;
     await writeFile(temporary, JSON.stringify(forecast));

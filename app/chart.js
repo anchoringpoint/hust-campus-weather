@@ -42,6 +42,8 @@ function hourlyColumn(row, column) {
   const event = solarNames[row.kind];
   if (event) {
     annotations.append(weatherIcon(null, { event: row.kind }), paragraph('weather-label', event));
+  } else if (row.temp === null) {
+    annotations.append(paragraph('weather-label missing-hour', '预报暂缺'));
   } else {
     const name = row.weather ?? weatherName(row.code);
     annotations.append(weatherIcon(row.code, row), paragraph('weather-label', name));
@@ -113,6 +115,7 @@ function forecastStrip(view, rows, config) {
     canvas.height = Math.round(height * density);
     context.scale(density, density);
     const values = config.series.flatMap(({ key }) => rows.map(row => row[key]).filter(Number.isFinite));
+    if (!values.length) return;
     const low = Math.min(...values);
     const high = Math.max(...values);
     const slack = Math.max(0.65, (5 - high + low) / 2);
@@ -248,6 +251,7 @@ function forecastStrip(view, rows, config) {
 function hourSummary(row) {
   if (solarNames[row.kind]) return `${clock.format(row.time)}  ${solarNames[row.kind]}`;
   const time = row.kind === 'now' ? '现在' : clock.format(row.time);
+  if (row.temp === null) return `${time}  暂无逐小时预报`;
   const humidity = row.humidity === null || row.humidity === undefined ? ''
     : ` · 湿度 ${String(row.humidity).replace('%', '')}%`;
   const wind = row.wind ? ` · ${row.wind}` : '';

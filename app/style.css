@@ -120,6 +120,7 @@ section { background: #fff; padding: 10px; border: 1px solid #d7e4ee; border-rad
 .weather-icon { width: 29px; height: 29px; display: block; }
 .weather-label, .day-name, .day-date, .time-label { display: block; }
 .weather-label { font-size: 10px; color: #e7f2fd; }
+.missing-hour { margin-top: 29px; }
 .time-label, .day-date { font-size: 12px; font-weight: 650; }
 .time-label { margin-top: 3px; }
 .day-name { color: #deefff; font-size: 11px; }
