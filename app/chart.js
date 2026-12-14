@@ -26,7 +26,7 @@ function nightAt(time, sunTimes) {
   return sunTimes[0]?.kind === 'sunrise';
 }
 
-function timeline({ hours, sunTimes }, reading) {
+function timeline({ hours, sunTimes, pastHours = [] }, reading) {
   const now = Date.now();
   const upcoming = hours.map(row => ({ ...row, kind: 'hour', night: row.night ?? nightAt(row.time, sunTimes) }));
   const events = sunTimes.filter(event => event.time >= now && event.time <= upcoming.at(-1).time);
@@ -35,7 +35,7 @@ function timeline({ hours, sunTimes }, reading) {
     points.unshift({ ...reading.current, kind: 'now', time: reading.fetched,
       night: nightAt(reading.fetched, sunTimes), cached: reading.cached });
   }
-  return points;
+  return [...pastHours.map(row => ({ ...row, kind: 'past' })), ...points];
 }
 
 const hourLabel = row => row.kind === 'now' ? (row.cached ? '最近实况' : '现在') : clock.format(row.time);
@@ -46,6 +46,11 @@ function hourlyColumn(row, column) {
   const event = solarNames[row.kind];
   if (event) {
     annotations.append(weatherIcon(null, { event: row.kind }), paragraph('weather-label', event));
+  } else if (row.kind === 'past') {
+    column.classList.add('historical-column');
+    const label = row.temp === null ? '暂无实况' : Number.isFinite(row.precipitation)
+      ? (row.precipitation > 0 ? '有降水' : '无降水') : '实况';
+    annotations.append(paragraph('weather-label missing-hour', label));
   } else if (row.temp === null) {
     annotations.append(paragraph('weather-label missing-hour', '预报暂缺'));
   } else {
@@ -63,7 +68,7 @@ function dailyColumn(row, column) {
   date.append(paragraph('day-date', dateText), paragraph('day-name', row.weekday));
   if (row.code) date.append(weatherIcon(dailyIcon(row)));
   else if (row.past) date.append(paragraph('weather-label', row.weather ?? (row.source ? '实况' : '暂无记录')));
-  if (row.past) column.classList.add('past-day');
+  if (row.past) column.classList.add('historical-column');
   column.append(date);
 }
 
@@ -265,13 +270,14 @@ function forecastStrip(view, rows, config) {
     const selected = identity(rows[active]);
     const focused = document.activeElement === columns[active].button;
     const left = view.scrollLeft;
-    const followFirst = active === 0 && left === 0 && !focused;
+    const followInitial = active === initialIndex &&
+      Math.abs(left - columns[initialIndex].button.offsetLeft) < 2 && !focused;
     for (const { button } of columns) button.remove();
     rows = next;
     columns.splice(0, columns.length, ...rows.map(createColumn));
     track.style.setProperty('--count', rows.length);
     active = undefined;
-    select(followFirst ? 0 : Math.max(0, rows.findIndex(row => identity(row) === selected)));
+    select(followInitial ? initialIndex : Math.max(0, rows.findIndex(row => identity(row) === selected)));
     if (focused) columns[active].button.focus({ preventScroll: true });
     view.scrollLeft = left;
     if (extension) extension.title.textContent = `未来 ${futureCount()} 天`;
@@ -284,6 +290,15 @@ function forecastStrip(view, rows, config) {
 function hourSummary(row) {
   if (solarNames[row.kind]) return `${clock.format(row.time)}  ${solarNames[row.kind]}`;
   const time = hourLabel(row);
+  if (row.kind === 'past') {
+    const stamp = `${localDate.format(row.time).slice(5).replace('-', '/')} ${time}`;
+    if (row.temp === null) return `${stamp} · 暂无实况`;
+    const details = [stamp, degrees(row.temp)];
+    if (Number.isFinite(row.humidity)) details.push(`湿度 ${row.humidity}%`);
+    if (Number.isFinite(row.precipitation)) details.push(`降水 ${row.precipitation} 毫米`);
+    if (row.wind) details.push(row.wind);
+    return [...details, '历史实况'].join(' · ');
+  }
   if (row.temp === null) return `${time}  暂无逐小时预报`;
   const humidity = row.humidity === null || row.humidity === undefined ? ''
     : ` · 湿度 ${String(row.humidity).replace('%', '')}%`;
@@ -377,6 +392,7 @@ async function load(place, snapshot) {
     if (hoursStrip) { hoursStrip.refresh(rows); return; }
     hoursStrip = forecastStrip(element('hours-strip'), rows, {
       detail: 'hour-detail', fill: hourlyColumn, summary: hourSummary, top: 18, bottom: 76,
+      initialIndex: hourly.pastHours?.length ?? 0,
       series: [{ key: 'temp', name: 'hour-value', color: '#ffd17c' }],
       navigation: [element('hours-back'), element('hours-next')],
     });

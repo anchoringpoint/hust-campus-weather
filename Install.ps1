@@ -150,7 +150,7 @@ icon_style = blue
 node = $node
 arguments = -- "$entry"
 "@ | Set-Content -LiteralPath (Join-Path $plugins 'campus-weather.ini') -Encoding Unicode
-        Set-Content -LiteralPath (Join-Path $stage '.hust-campus-weather') -Value 'hust-campus-weather/7' -Encoding ascii
+        Set-Content -LiteralPath (Join-Path $stage '.hust-campus-weather') -Value 'hust-campus-weather/8' -Encoding ascii
         foreach ($file in 'TrafficMonitor.exe','RainAlert.ps1','Apply-Location.ps1','NativeMonitor.ps1','app\Locate-Windows.ps1','app\Write-QWeather.ps1','plugins\CampusWeather.dll','plugins\vendor\WeatherPro.dll','runtime\node.exe') {
             Unblock-File -LiteralPath (Join-Path $stage $file)
         }
@@ -189,7 +189,7 @@ function Upgrade-Files {
             Copy-Item -LiteralPath $files[$file] -Destination $destination -Force
             Unblock-File -LiteralPath $destination
         }
-        Set-Content -LiteralPath $marker -Value 'hust-campus-weather/7' -Encoding ascii
+        Set-Content -LiteralPath $marker -Value 'hust-campus-weather/8' -Encoding ascii
     } catch {
         foreach ($destination in $bak.Keys) {
             if ($null -eq $bak[$destination]) { [IO.File]::Delete($destination) }
@@ -242,10 +242,10 @@ try {
     }
     if (Test-Path -LiteralPath $root) {
         $current = if (Test-Path -LiteralPath $marker -PathType Leaf) { (Get-Content $marker -Raw).Trim() } else { '' }
-        if ($current -notin 'hust-campus-weather/1','hust-campus-weather/2','hust-campus-weather/3','hust-campus-weather/4','hust-campus-weather/5','hust-campus-weather/6','hust-campus-weather/7' -or !(Test-Path -LiteralPath $exe)) {
+        if ($current -notin 'hust-campus-weather/1','hust-campus-weather/2','hust-campus-weather/3','hust-campus-weather/4','hust-campus-weather/5','hust-campus-weather/6','hust-campus-weather/7','hust-campus-weather/8' -or !(Test-Path -LiteralPath $exe)) {
             throw '安装目录已有其他内容，请使用一个新的安装目录。'
         }
-        if ($current -ne 'hust-campus-weather/7') { Upgrade-Files }
+        if ($current -ne 'hust-campus-weather/8') { Upgrade-Files }
     } else {
         Write-Host '正在安装任务栏天气…'
         Install-Files

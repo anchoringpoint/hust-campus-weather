@@ -129,7 +129,7 @@ section { background: #fff; padding: 10px; border: 1px solid #d7e4ee; border-rad
   user-select: none;
 }
 .forecast-column:hover, .forecast-column[aria-pressed="true"] { background: #c5e2ff23; }
-.past-day { box-shadow: inset 0 2px #93b0c683; }
+.historical-column { box-shadow: inset 0 2px #93b0c683; }
 .forecast-column:focus-visible { outline: 2px solid #d5ebff; outline-offset: -3px; }
 .hour-annotation, .day-annotation {
   position: absolute;
