@@ -62,6 +62,8 @@ function dailyColumn(row, column) {
   const dateText = row.date.slice(5).replace('-', '/');
   date.append(paragraph('day-date', dateText), paragraph('day-name', row.weekday));
   if (row.code) date.append(weatherIcon(dailyIcon(row)));
+  else if (row.past) date.append(paragraph('weather-label', row.weather ?? (row.source ? '实况' : '暂无记录')));
+  if (row.past) column.classList.add('past-day');
   column.append(date);
 }
 
@@ -108,7 +110,9 @@ function forecastStrip(view, rows, config) {
       button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
   }
-  select(0);
+  const initialIndex = config.initialIndex ?? 0;
+  select(initialIndex);
+  view.scrollLeft = columns[initialIndex].button.offsetLeft;
 
   function renderCurves() {
     const context = canvas.getContext('2d');
@@ -160,8 +164,9 @@ function forecastStrip(view, rows, config) {
   const extension = config.extension;
   let loading = false;
   let failed = false;
-  let lastLeft = 0;
-  const hasMore = () => extension && rows.length < maximumDays;
+  let lastLeft = view.scrollLeft;
+  const futureCount = () => rows.length - initialIndex;
+  const hasMore = () => extension && futureCount() < maximumDays;
   const remaining = () => view.scrollWidth - view.clientWidth - view.scrollLeft;
   const pageDistance = () => view.clientWidth * .78;
 
@@ -172,12 +177,12 @@ function forecastStrip(view, rows, config) {
     extension.status.textContent = '正在加载后续日期…';
     scrollState();
     try {
-      const more = (await extension.load(rows.length)).filter(row => row.date > rows.at(-1).date);
+      const more = (await extension.load(futureCount())).filter(row => row.date > rows.at(-1).date);
       const start = rows.length;
       rows.push(...more);
       columns.push(...more.map((row, index) => createColumn(row, start + index)));
       track.style.setProperty('--count', rows.length);
-      extension.title.textContent = `未来 ${rows.length} 天`;
+      extension.title.textContent = `未来 ${futureCount()} 天`;
       extension.status.textContent = rows.some(row => row.trend) ? '中长期趋势供参考' : '';
       renderCurves();
     } catch {
@@ -269,7 +274,7 @@ function forecastStrip(view, rows, config) {
     select(followFirst ? 0 : Math.max(0, rows.findIndex(row => identity(row) === selected)));
     if (focused) columns[active].button.focus({ preventScroll: true });
     view.scrollLeft = left;
-    if (extension) extension.title.textContent = `未来 ${rows.length} 天`;
+    if (extension) extension.title.textContent = `未来 ${futureCount()} 天`;
     renderCurves();
     scrollState();
   }
@@ -288,10 +293,12 @@ function hourSummary(row) {
 }
 
 function daySummary(row) {
+  if (row.past && !row.source) return `${row.date.slice(5).replace('-', '/')}  ${row.weekday} · 暂无记录`;
   const label = row.weather || (row.code ? weatherName(row.code) : '天气现象暂缺');
   const temperatures = Number.isFinite(row.low) || Number.isFinite(row.high)
     ? `${degrees(row.low)} 至 ${degrees(row.high)}` : '气温暂缺';
-  return `${row.date.slice(5).replace('-', '/')}  ${row.weekday} · ${label} · ${temperatures}${row.trend ? ' · 趋势参考' : ''}`;
+  const source = row.source ?? (row.trend ? '趋势参考' : '');
+  return `${row.date.slice(5).replace('-', '/')}  ${row.weekday} · ${label} · ${temperatures}${source ? ` · ${source}` : ''}`;
 }
 
 function formatPrecipitationTime(value, now) {
@@ -345,6 +352,7 @@ async function load(place, snapshot) {
   let reading = snapshot.current;
   let hourly = snapshot.hourly;
   let daily = snapshot.daily;
+  let history = snapshot.history ?? [];
   let hoursStrip;
   let daysStrip;
   const status = element('status');
@@ -376,13 +384,20 @@ async function load(place, snapshot) {
 
   const today = localDate.format(Date.now());
   const tomorrow = localDate.format(Date.now() + 86400000);
-  const withWeekday = row => ({ ...row, weekday: row.date === today ? '今天' : row.date === tomorrow
-    ? '明天' : weekdays[new Date(row.date + 'T12:00:00Z').getUTCDay()] });
+  const yesterday = localDate.format(Date.now() - 86400000);
+  const specialDays = { [yesterday]: '昨天', [today]: '今天', [tomorrow]: '明天' };
+  const withWeekday = row => ({ ...row,
+    weekday: specialDays[row.date] ?? weekdays[new Date(row.date + 'T12:00:00Z').getUTCDay()] });
 
   function showDays() {
     const days = daily?.days;
     if (!days?.length) return;
-    const rows = days.map(withWeekday);
+    const first = Date.parse(days[0].date + 'T00:00:00Z');
+    const past = [3, 2, 1].map(offset => {
+      const date = new Date(first - offset * 86400000).toISOString().slice(0, 10);
+      return { ...history.find(row => row.date === date), date, past: true };
+    });
+    const rows = [...past, ...days].map(withWeekday);
     element('daily').hidden = false;
     if (daysStrip) {
       daysStrip.refresh(rows);
@@ -394,6 +409,7 @@ async function load(place, snapshot) {
     if (days.length < 15) dayStatus.textContent = '部分预报暂不可用，可点击右箭头重试';
     daysStrip = forecastStrip(element('days-strip'), rows, {
       detail: 'day-detail', fill: dailyColumn, summary: daySummary, top: 100, bottom: 170,
+      initialIndex: past.length,
       series: [{ key: 'high', name: 'high-value', color: '#ff926b' }, { key: 'low', name: 'low-value', color: '#73bbff' }],
       navigation: [element('days-back'), element('days-next')],
       extension: {
@@ -422,6 +438,7 @@ async function load(place, snapshot) {
   showCurrent();
   showHours();
   showDays();
+  void get('history').then(value => { history = value ?? history; showDays(); }).catch(() => {});
   await Promise.allSettled([
     get('current').then(value => { reading = value ?? reading; showCurrent(); showHours(); }),
     refreshHours(),

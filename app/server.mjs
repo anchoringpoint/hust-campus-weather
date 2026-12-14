@@ -159,7 +159,7 @@ function calendarMonth(city, month) {
       if (!encoded) throw new Error('日历预报格式有变');
       const entries = JSON.parse(encoded);
       return new Map(entries
-        .filter(row => /^\d{8}$/.test(row.date) && /^d(?:7|15|40)(?:\s|$)/.test(row.cla) && row.update === 'yes')
+        .filter(row => /^\d{8}$/.test(row.date) && row.update === 'yes')
         .map(row => [row.date, row]));
     })
     .catch(error => {
@@ -170,19 +170,25 @@ function calendarMonth(city, month) {
   return rows;
 }
 
-async function calendarDays(city, date, after, through) {
+function calendarDates(date, after, through) {
   const start = Date.parse(`${date}T00:00:00Z`);
-  const dates = Array.from({ length: through - after }, (_, index) =>
+  return Array.from({ length: through - after }, (_, index) =>
     new Date(start + (after + index) * dayMs).toISOString().slice(0, 10));
-  const months = [...new Set(dates.map(day => day.slice(0, 7).replace('-', '')))];
+}
+
+const monthOf = date => date.slice(0, 7).replace('-', '');
+const calendarNumber = value => typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : null;
+
+async function calendarDays(city, date, after, through) {
+  const dates = calendarDates(date, after, through);
+  const months = [...new Set(dates.map(monthOf))];
   const calendars = new Map(await Promise.all(months.map(async month => [month, await calendarMonth(city, month)])));
-  const number = value => typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value) ? Number(value) : null;
   const code = value => typeof value === 'string' && /^\d{2,3}$/.test(value) ? value : null;
   const days = dates.map(day => {
-    const key = day.replaceAll('-', '');
-    const row = calendars.get(key.slice(0, 6)).get(key);
+    const entry = calendars.get(monthOf(day)).get(day.replaceAll('-', ''));
+    const row = /^d(?:7|15|40)(?:\s|$)/.test(entry?.cla) ? entry : null;
     return {
-      date: day, high: number(row?.max), low: number(row?.min),
+      date: day, high: calendarNumber(row?.max), low: calendarNumber(row?.min),
       weather: row?.w1 || null, code: code(row?.c1), nightCode: code(row?.c2),
       trend: typeof row?.cla === 'string' && row.cla.startsWith('d40'),
     };
@@ -191,6 +197,39 @@ async function calendarDays(city, date, after, through) {
     throw new Error('后续日期的预报暂不可用');
   }
   return days;
+}
+
+function savedHistory(today, stored) {
+  const saved = new Map();
+  const days = Array.isArray(stored?.days) ? stored.days : [];
+  const history = Array.isArray(stored?.history) ? stored.history : [];
+  for (const row of [...days, ...history]) {
+    if (!Number.isFinite(row.high) && !Number.isFinite(row.low) && !row.weather && !row.code) continue;
+    saved.set(row.date, { ...row, trend: false, source: row.source ?? '留存预报' });
+  }
+  return calendarDates(today, -3, 0).map(date =>
+    saved.get(date) ?? { date, high: null, low: null, weather: null, code: null });
+}
+
+async function updateHistory(city, cached) {
+  const months = [...new Set(cached.map(row => monthOf(row.date)))];
+  const calendars = new Map(await Promise.all(months.map(async month =>
+    [month, await calendarMonth(city, month).catch(() => null)])));
+  return cached.map(old => {
+    const row = calendars.get(monthOf(old.date))?.get(old.date.replaceAll('-', ''));
+    if (row?.cla !== 'obs') return old;
+    const temperature = value => {
+      const number = calendarNumber(value);
+      return number !== null && number >= -100 && number <= 70 ? number : null;
+    };
+    const high = temperature(row.maxobs);
+    const low = temperature(row.minobs);
+    const rain = calendarNumber(row.rainobs);
+    const precipitation = rain !== null && rain >= 0 && rain < 2000 ? rain : null;
+    if (high === null && low === null && precipitation === null) return old;
+    return { date: old.date, high, low, code: null, source: '历史实况',
+      weather: precipitation === null ? null : precipitation > 0 ? '有降水' : '无降水' };
+  });
 }
 
 async function moreDays(city, parameters, now) {
@@ -208,8 +247,8 @@ function forecastKey(location) {
 async function readSnapshot(location, now) {
   const path = join(directory, `forecast-${location.id}.json`);
   const stored = await readFile(path, 'utf8').then(JSON.parse).catch(() => null);
-  if (![3, 4].includes(stored?.version) || !Number.isFinite(stored.fetched)) return {};
   const today = chinaTime.format(now).slice(0, 10);
+  if (![3, 4].includes(stored?.version) || !Number.isFinite(stored.fetched)) return { history: savedHistory(today) };
   const currentAt = stored.currentAt ?? stored.fetched;
   const daysAt = stored.daysAt ?? stored.fetched;
   const hourlyAt = stored.hourlyAt ?? stored.fetched;
@@ -218,13 +257,15 @@ async function readSnapshot(location, now) {
     (row.source !== '和风天气' || stored.locationKey === forecastKey(location)));
   const hours = hourSlots(now, points);
   return {
+    history: savedHistory(today, stored),
     current: now - currentAt <= hourMs && Number.isFinite(stored.current?.temp)
       ? { current: stored.current, fetched: currentAt, cached: true } : null,
     hourly: hours.some(row => row.temp !== null)
       ? { hours, sunTimes: stored.sunTimes ?? [], fetched: hourlyAt, cached: true } : null,
     daily: now - daysAt <= dayMs && Array.isArray(stored.days) && stored.days[0]?.date === today
       ? { days: stored.days, fetched: daysAt, cached: true } : null,
-    fresh: stored.version === 4 && stored.fetched >= qweatherChangedAt && now - stored.fetched < refreshMs &&
+    fresh: stored.version === 4 && stored.history?.length === 3 && stored.days?.[0]?.date === today &&
+      stored.fetched >= qweatherChangedAt && now - stored.fetched < refreshMs &&
       stored.hours?.[0]?.time === hours[0].time &&
       [currentAt, hourlyAt, daysAt].every(at => now - at < refreshMs),
   };
@@ -279,12 +320,13 @@ function forecastRun(location) {
   const current = part('current', () => updateCurrent(city, now));
   const hourly = part('hourly', cached => updateHourly(location, now, cached));
   const daily = part('daily', cached => updateDaily(city, now, cached));
-  const complete = Promise.all([current, hourly, daily]).then(async ([reading, timeline, outlook]) => {
+  const history = previous.then(snapshot => snapshot.fresh ? snapshot.history : updateHistory(city, snapshot.history));
+  const complete = Promise.all([current, hourly, daily, history]).then(async ([reading, timeline, outlook, past]) => {
     const forecast = { version: 4, locationKey: key, fetched: now, current: reading?.current ?? null,
-      hours: timeline?.hours ?? hourSlots(now), sunTimes: timeline?.sunTimes ?? [], days: outlook?.days ?? [],
+      hours: timeline?.hours ?? hourSlots(now), sunTimes: timeline?.sunTimes ?? [], days: outlook?.days ?? [], history: past,
       currentAt: reading?.fetched ?? 0, hourlyAt: timeline?.fetched ?? 0, daysAt: outlook?.fetched ?? 0 };
     if (!(await previous).fresh && revision === qweatherChangedAt &&
-        (reading || outlook || forecast.hours.some(row => row.temp !== null))) {
+        (reading || outlook || past.some(row => row.source) || forecast.hours.some(row => row.temp !== null))) {
       const path = join(directory, `forecast-${city}.json`);
       const temporary = `${path}.${process.pid}.${now}.tmp`;
       await writeFile(temporary, JSON.stringify(forecast))
@@ -293,7 +335,7 @@ function forecastRun(location) {
     }
     return forecast;
   }).finally(() => pending.delete(runKey));
-  const run = { current, hourly, daily, complete };
+  const run = { current, hourly, daily, history, complete };
   pending.set(runKey, run);
   return run;
 }
@@ -308,7 +350,7 @@ if (mode === '--data') {
 
 const forecastParts = new Map([
   ['/forecast', 'complete'], ['/forecast/current', 'current'],
-  ['/forecast/hourly', 'hourly'], ['/forecast/daily', 'daily'],
+  ['/forecast/hourly', 'hourly'], ['/forecast/daily', 'daily'], ['/forecast/history', 'history'],
 ]);
 function sendJson(response, status, value) {
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
