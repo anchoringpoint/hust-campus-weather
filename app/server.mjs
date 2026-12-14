@@ -5,6 +5,7 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getPrecipitation } from './precipitation.mjs';
+import { addRecordedConditions, saveCondition } from './observations.mjs';
 import { coordinates, lookupCoordinates, readLocation, saveLocation, searchLocations } from './location.mjs';
 import { alertAction, qweatherChangedAt, qweatherConfig, qweatherSettingsStatus, saveQweatherSettings } from './qweather-settings.mjs';
 
@@ -56,7 +57,8 @@ async function download(url) {
 }
 
 function hourSlots(start, rows) {
-  const points = new Map(rows.filter(point => Number.isFinite(point.temp)).map(point => [point.time, point]));
+  const points = new Map(rows.filter(point => Number.isFinite(point.temp) || point.source === '历史实况')
+    .map(point => [point.time, point]));
   return Array.from({ length: 24 }, (_, index) => {
     const time = start + index * hourMs;
     return points.get(time) ?? { time, temp: null, code: null, humidity: null };
@@ -128,16 +130,17 @@ function parseObservations(html) {
     elapsed += (previousHour - hour + 24) % 24;
     if (elapsed > 24) break;
     previousHour = hour;
-    const temp = calendarNumber(row.od22);
-    if (temp === null || temp < -100 || temp > 70) continue;
+    const temperature = calendarNumber(row.od22);
     const rain = calendarNumber(row.od26);
-    const humidity = calendarNumber(row.od27);
+    const moisture = calendarNumber(row.od27);
+    const temp = temperature !== null && temperature >= -100 && temperature <= 70 ? temperature : null;
+    const precipitation = rain !== null && rain >= 0 && rain < 300 ? rain : null;
+    const humidity = moisture !== null && moisture >= 0 && moisture <= 100 ? moisture : null;
     const wind = row.od24 && /^\d{1,2}$/.test(row.od25) && Number(row.od25) <= 18
       ? `${row.od24} ${Number(row.od25)} 级` : '';
+    if (temp === null && precipitation === null && humidity === null && !wind) continue;
     observations.push({
-      time: endpoint - elapsed * hourMs, temp, code: null, source: '历史实况',
-      humidity: humidity !== null && humidity >= 0 && humidity <= 100 ? humidity : null,
-      precipitation: rain !== null && rain >= 0 && rain < 300 ? rain : null, wind,
+      time: endpoint - elapsed * hourMs, temp, code: null, source: '历史实况', humidity, precipitation, wind,
     });
   }
   return observations;
@@ -292,12 +295,13 @@ async function readSnapshot(location, now) {
     now - (row.issuedAt ?? hourlyAt) <= 6 * hourMs &&
     (row.source !== '和风天气' || stored.locationKey === forecastKey(location)));
   const hours = forecastHours(now, points);
-  const pastHours = observedHours(now, Array.isArray(stored.pastHours) ? stored.pastHours : []);
+  const pastHours = await addRecordedConditions(location.id,
+    observedHours(now, Array.isArray(stored.pastHours) ? stored.pastHours : []));
   return {
     history: savedHistory(today, stored),
     current: now - currentAt <= hourMs && Number.isFinite(stored.current?.temp)
       ? { current: stored.current, fetched: currentAt, cached: true } : null,
-    hourly: [...hours, ...pastHours].some(row => row.temp !== null)
+    hourly: hours.some(row => row.temp !== null) || pastHours.some(row => row.source)
       ? { hours, pastHours, sunTimes: stored.sunTimes ?? [], fetched: hourlyAt, cached: true } : null,
     daily: now - daysAt <= dayMs && Array.isArray(stored.days) && stored.days[0]?.date === today
       ? { days: stored.days, fetched: daysAt, cached: true } : null,
@@ -321,7 +325,8 @@ async function updateHourly(location, now, cached) {
     ...row, issuedAt: row.issuedAt ?? cached.fetched, carried: true,
   }));
   const hours = forecastHours(now, [...previous, ...reference, ...(primary?.hours ?? [])]);
-  const pastHours = observedHours(now, [...(cached?.pastHours ?? []), ...await observations]);
+  const pastHours = await addRecordedConditions(location.id,
+    observedHours(now, [...(cached?.pastHours ?? []), ...await observations]));
   if (!primary && !reference.length && cached) return { ...cached, hours, pastHours };
   return { hours, pastHours, sunTimes: primary?.sunTimes?.length ? primary.sunTimes : cached?.sunTimes ?? [],
     fetched: now, cached: false };
@@ -340,8 +345,20 @@ async function updateCurrent(city, now) {
   const raw = await download(`https://d1.weather.com.cn/sk_2d/${city}.html?_=${stamp}`);
   const value = JSON.parse(raw.slice(raw.indexOf('{')));
   if (value.city !== city || !/^-?\d+(?:\.\d+)?$/.test(value.temp)) throw new Error('实况数据无效');
-  return { current: { temp: Number(value.temp), weather: value.weather, code: value.weathercode.slice(1),
-    time: value.time, humidity: value.SD, wind: [value.WD, value.WS].join(' ') }, fetched: now, cached: false };
+  const current = { temp: Number(value.temp), weather: value.weather, code: value.weathercode.slice(1),
+    time: value.time, humidity: value.SD, wind: [value.WD, value.WS].join(' ') };
+  if (/^\d{2}:\d{2}$/.test(value.time)) {
+    let observedAt = Date.parse(`${chinaTime.format(now).slice(0, 10)}T${value.time}:00+08:00`);
+    if (observedAt > now) observedAt -= dayMs;
+    const date = value.date?.match(/^(\d{1,2})月(\d{1,2})日/);
+    if (date) {
+      const monthDay = date.slice(1).map(part => part.padStart(2, '0')).join('-');
+      if (Number.isFinite(observedAt) && chinaTime.format(observedAt).slice(5, 10) === monthDay) {
+        await saveCondition(city, observedAt, { ...current, night: value.weathercode.startsWith('n') }, now).catch(() => {});
+      }
+    }
+  }
+  return { current, fetched: now, cached: false };
 }
 
 const pending = new Map();
@@ -368,8 +385,8 @@ function forecastRun(location) {
       sunTimes: timeline?.sunTimes ?? [], days: outlook?.days ?? [], history: past,
       currentAt: reading?.fetched ?? 0, hourlyAt: timeline?.fetched ?? 0, daysAt: outlook?.fetched ?? 0 };
     if (!(await previous).fresh && revision === qweatherChangedAt &&
-        (reading || outlook || past.some(row => row.source) ||
-          [...forecast.hours, ...forecast.pastHours].some(row => row.temp !== null))) {
+        (reading || outlook || past.some(row => row.source) || forecast.hours.some(row => row.temp !== null) ||
+          forecast.pastHours.some(row => row.source))) {
       const path = join(directory, `forecast-${city}.json`);
       const temporary = `${path}.${process.pid}.${now}.tmp`;
       await writeFile(temporary, JSON.stringify(forecast))
@@ -384,6 +401,11 @@ function forecastRun(location) {
 }
 
 const mode = process.argv[2];
+if (mode === '--record-current') {
+  const location = await readLocation().catch(() => null);
+  if (location) await updateCurrent(location.id, Date.now()).catch(() => {});
+  process.exit(0);
+}
 if (mode === '--data') {
   const location = await readLocation();
   if (!location) throw new Error('请先选择位置');

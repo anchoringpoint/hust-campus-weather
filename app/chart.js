@@ -35,7 +35,7 @@ function timeline({ hours, sunTimes, pastHours = [] }, reading) {
     points.unshift({ ...reading.current, kind: 'now', time: reading.fetched,
       night: nightAt(reading.fetched, sunTimes), cached: reading.cached });
   }
-  return [...pastHours.map(row => ({ ...row, kind: 'past' })), ...points];
+  return [...pastHours.map(row => ({ ...row, kind: 'past', night: row.night ?? nightAt(row.time, sunTimes) })), ...points];
 }
 
 const hourLabel = row => row.kind === 'now' ? (row.cached ? '最近实况' : '现在') : clock.format(row.time);
@@ -47,10 +47,13 @@ function hourlyColumn(row, column) {
   if (event) {
     annotations.append(weatherIcon(null, { event: row.kind }), paragraph('weather-label', event));
   } else if (row.kind === 'past') {
-    column.classList.add('historical-column');
-    const label = row.temp === null ? '暂无实况' : Number.isFinite(row.precipitation)
-      ? (row.precipitation > 0 ? '有降水' : '无降水') : '实况';
-    annotations.append(paragraph('weather-label missing-hour', label));
+    column.classList.add('historical-column', 'historical-hour');
+    const amount = Number.isFinite(row.precipitation) ? row.precipitation : null;
+    const label = row.weather ?? (amount === null
+      ? (row.temp === null ? '暂无实况' : '降水暂缺') : amount > 0 ? '有降水' : '无降水');
+    const icon = row.code ? weatherIcon(row.code, row) : weatherIcon(null, { observedPrecipitation: amount });
+    annotations.append(icon, paragraph('weather-label', label));
+    if (amount !== null) annotations.append(paragraph('hour-precipitation', `${amount} 毫米`));
   } else if (row.temp === null) {
     annotations.append(paragraph('weather-label missing-hour', '预报暂缺'));
   } else {
@@ -224,6 +227,11 @@ function forecastStrip(view, rows, config) {
     if (remaining() <= 2) await extend(true);
     view.scrollBy({ left: pageDistance(), behavior: 'smooth' });
   });
+  config.reset?.addEventListener('click', () => {
+    select(initialIndex);
+    view.scrollTo({ left: columns[initialIndex].button.offsetLeft, behavior: 'instant' });
+    scrollState();
+  });
   view.addEventListener('keydown', async event => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
     event.preventDefault();
@@ -292,8 +300,9 @@ function hourSummary(row) {
   const time = hourLabel(row);
   if (row.kind === 'past') {
     const stamp = `${localDate.format(row.time).slice(5).replace('-', '/')} ${time}`;
-    if (row.temp === null) return `${stamp} · 暂无实况`;
+    if (!row.source) return `${stamp} · 暂无实况`;
     const details = [stamp, degrees(row.temp)];
+    if (row.weather) details.push(`${row.weather}（${clock.format(row.observedAt)} 实况）`);
     if (Number.isFinite(row.humidity)) details.push(`湿度 ${row.humidity}%`);
     if (Number.isFinite(row.precipitation)) details.push(`降水 ${row.precipitation} 毫米`);
     if (row.wind) details.push(row.wind);
@@ -393,6 +402,7 @@ async function load(place, snapshot) {
     hoursStrip = forecastStrip(element('hours-strip'), rows, {
       detail: 'hour-detail', fill: hourlyColumn, summary: hourSummary, top: 18, bottom: 76,
       initialIndex: hourly.pastHours?.length ?? 0,
+      reset: element('hours-now'),
       series: [{ key: 'temp', name: 'hour-value', color: '#ffd17c' }],
       navigation: [element('hours-back'), element('hours-next')],
     });
@@ -426,6 +436,7 @@ async function load(place, snapshot) {
     daysStrip = forecastStrip(element('days-strip'), rows, {
       detail: 'day-detail', fill: dailyColumn, summary: daySummary, top: 100, bottom: 170,
       initialIndex: past.length,
+      reset: element('days-today'),
       series: [{ key: 'high', name: 'high-value', color: '#ff926b' }, { key: 'low', name: 'low-value', color: '#73bbff' }],
       navigation: [element('days-back'), element('days-next')],
       extension: {

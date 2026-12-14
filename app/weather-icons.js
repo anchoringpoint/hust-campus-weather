@@ -113,7 +113,26 @@ export function dailyIcon(day) {
     ? 'mix' : day.code;
 }
 
-export function weatherIcon(code, { night = false, event = null } = {}) {
+function observedRain(ctx, amount) {
+  ctx.beginPath();
+  ctx.moveTo(16, 5);
+  ctx.bezierCurveTo(14, 10, 8, 15, 8, 20);
+  ctx.bezierCurveTo(8, 31, 24, 31, 24, 20);
+  ctx.bezierCurveTo(24, 15, 18, 10, 16, 5);
+  ctx.closePath();
+  if (amount > 0) {
+    ctx.fillStyle = rain;
+    ctx.fill();
+  } else {
+    ctx.lineWidth = 1.65;
+    ctx.strokeStyle = mist;
+    ctx.stroke();
+    if (amount === 0) stroke(ctx, [[10, 25], [22, 13]], mist, 1.5);
+    else stroke(ctx, [[13, 20], [19, 20]], mist, 1.5);
+  }
+}
+
+export function weatherIcon(code, { night = false, event = null, observedPrecipitation } = {}) {
   const icon = document.createElement('canvas');
   icon.className = 'weather-icon';
   const size = 72;
@@ -124,6 +143,10 @@ export function weatherIcon(code, { night = false, event = null } = {}) {
   ctx.scale(size / 32, size / 32);
   if (event) {
     solarEvent(ctx, event);
+    return icon;
+  }
+  if (observedPrecipitation !== undefined) {
+    observedRain(ctx, observedPrecipitation);
     return icon;
   }
   const shape = form(code);

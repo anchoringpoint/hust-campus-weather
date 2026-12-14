@@ -76,6 +76,7 @@ section { background: #fff; padding: 10px; border: 1px solid #d7e4ee; border-rad
 }
 .navigation button:disabled { opacity: .43; cursor: default; }
 .navigation button:not(:disabled):hover { background: #d9e9f8; }
+.navigation .navigation-reset { width: auto; padding-inline: 7px; white-space: nowrap; font-size: 11px; }
 .scroll-strip {
   overflow-x: auto;
   overflow-y: hidden;
@@ -140,6 +141,8 @@ section { background: #fff; padding: 10px; border: 1px solid #d7e4ee; border-rad
   white-space: nowrap;
 }
 .hour-annotation { top: 86px; }
+.historical-hour .hour-annotation { top: 81px; }
+.hour-precipitation { color: #cff0ff; font-size: 10px; }
 .day-annotation { top: 7px; }
 .weather-icon { width: 29px; height: 29px; display: block; }
 .weather-label, .day-name, .day-date, .time-label { display: block; }
@@ -273,5 +276,6 @@ footer { margin: 11px 3px 0; color: var(--muted); }
 @media (max-width: 430px) {
   main { padding: 10px; }
   h1 { font-size: 20px; }
+  .daily-controls { gap: 5px; }
   footer { flex-wrap: wrap; gap: 4px; }
 }

@@ -244,12 +244,26 @@ function Get-TestForecast([string]$Scenario, [DateTimeOffset]$Now) {
     return @(@{ hourly = $hourly }, @{ minutely = $minutely; summary = $summary })
 }
 
+function Save-ObservedCondition {
+    $entry = Join-Path $PSScriptRoot 'app\server.mjs'
+    if (![IO.File]::Exists($entry)) { $entry = Join-Path $PSScriptRoot 'CampusWeather\server.mjs' }
+    if (![IO.File]::Exists($entry)) { return }
+    $node = Join-Path $PSScriptRoot 'runtime\node.exe'
+    if (![IO.File]::Exists($node)) {
+        $node = (Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+    }
+    if ($node) { & $node $entry --record-current 2>$null | Out-Null }
+}
+
 $lock = $null
 try {
     if ($TestNotification) {
         $shown = Show-WeatherNotice $title '这是一条来自任务栏天气的测试通知。'
         @{ posted = $true; bannerShown = $shown } | ConvertTo-Json -Compress
         exit 0
+    }
+    if (!$DryRun -and !$ForceTest) {
+        try { Save-ObservedCondition } catch {}
     }
     if (!$ForceTest -and ![IO.File]::Exists($configPath)) {
         if ($DryRun) { Write-Output '请先在天气小窗配置和风天气' }

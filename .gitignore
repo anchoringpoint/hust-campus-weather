@@ -1,6 +1,7 @@
 /packages/
 /dist/
 /app/weather-profile/
+/app/weather-observations/
 /app/forecast.json
 /app/forecast-*.json*
 /bridge/.build/
