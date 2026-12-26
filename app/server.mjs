@@ -47,7 +47,8 @@ const browserFlags = [
   `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
   '--disable-extensions', '--disable-default-apps', '--disable-sync',
   '--disable-component-extensions-with-background-pages',
-  '--disable-background-mode', '--disable-features=msStartupBoost,msEdgeSidebarV2',
+  '--disable-background-mode', '--disable-background-networking', '--no-service-autorun',
+  '--disable-gpu', '--disable-features=msStartupBoost,msEdgeSidebarV2,OptimizationHints,MediaRouter,Translate',
   '--window-size=620,780',
 ];
 
