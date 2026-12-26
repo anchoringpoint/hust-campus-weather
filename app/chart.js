@@ -461,24 +461,28 @@ async function load(place, snapshot) {
     showCurrent();
   }
 
-  status.textContent = reading || hourly || daily ? '正在更新天气…' : '正在获取天气预报…';
+  async function refresh() {
+    await Promise.allSettled([
+      get('history').then(value => { history = value ?? history; showDays(); }),
+      get('current').then(value => { reading = value ?? reading; showCurrent(); showHours(); }),
+      refreshHours(),
+      get('daily').then(value => { daily = value ?? daily; showDays(); }),
+    ]);
+    const unavailable = [
+      !reading && '实况',
+      !hourly?.hours.some(row => Number.isFinite(row.temp)) && '逐小时预报',
+      !daily && '日预报',
+    ].filter(Boolean);
+    status.textContent = unavailable.length ? `${unavailable.join('、')}暂不可用`
+      : hourly.cached || daily.cached ? '部分预报显示本地缓存。' : '';
+  }
+
+  status.textContent = snapshot.fresh ? '' : reading || hourly || daily ? '正在更新天气…' : '正在获取天气预报…';
   showCurrent();
   showHours();
   showDays();
-  void get('history').then(value => { history = value ?? history; showDays(); }).catch(() => {});
-  await Promise.allSettled([
-    get('current').then(value => { reading = value ?? reading; showCurrent(); showHours(); }),
-    refreshHours(),
-    get('daily').then(value => { daily = value ?? daily; showDays(); }),
-  ]);
-  const unavailable = [
-    !reading && '实况',
-    !hourly?.hours.some(row => Number.isFinite(row.temp)) && '逐小时预报',
-    !daily && '日预报',
-  ].filter(Boolean);
-  status.textContent = unavailable.length ? `${unavailable.join('、')}暂不可用`
-    : hourly.cached || daily.cached ? '部分预报显示本地缓存。' : '';
-  return refreshHours;
+  if (!snapshot.fresh) await refresh();
+  return refresh;
 }
 
 async function start() {
@@ -497,8 +501,17 @@ async function start() {
     element('place-coordinates').textContent = `${place.longitude}°, ${place.latitude}°`;
   }
   loadPrecipitation(place);
-  setInterval(() => loadPrecipitation(place), 5 * 60 * 1000);
   const loaded = load(place, snapshot);
+  const interval = 5 * 60 * 1000;
+  let lastRefresh = Date.now();
+  function refreshVisible() {
+    if (document.hidden || Date.now() - lastRefresh < interval) return;
+    lastRefresh = Date.now();
+    void loadPrecipitation(place);
+    void loaded.then(refresh => refresh()).catch(() => {});
+  }
+  document.addEventListener('visibilitychange', refreshVisible);
+  setInterval(refreshVisible, interval);
   setupQweatherSettings(true, () => {
     void loadPrecipitation(place);
     void loaded.then(refreshHours => refreshHours()).catch(() => {});

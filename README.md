@@ -70,7 +70,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bridge\Build.ps1 -ZigP
 
 ## 数据与组件
 
-- **天气位置**　实时天气、逐小时和日预报均按所选位置查询中国天气网。再次打开时先显示本地缓存，再分别更新各区。 [中国天气网](https://www.weather.com.cn/)
-- **逐小时补齐**　中国天气网缺失的时段会使用和风天气 v1 对应整点的预报，并标明来源。若仍缺失，可使用同一位置、同一整点的近期缓存。 [和风天气逐小时预报](https://dev.qweather.com/docs/api/weather/weather-hourly-forecast/)
+- **天气位置**　实时天气、逐小时和日预报均按所选位置查询中国天气网。小窗打开时先显示本地缓存，按需更新。窗口可见时每 5 分钟刷新实况与逐小时预报，日预报缓存 30 分钟。 [中国天气网](https://www.weather.com.cn/)
+- **逐小时补齐**　配置和风天气后，未来 6 个整点优先采用和风天气 v1，第 7 个整点起优先采用中国天气网。任一来源缺测时，按相同时间使用另一来源补齐。若两者均缺失，可使用同一位置、同一整点的近期缓存。 [和风天气逐小时预报](https://dev.qweather.com/docs/api/weather/weather-hourly-forecast/)
 - **分钟级降水**　使用和风天气未来 2 小时、每 5 分钟一档的预报。界面上的起止时间为预测值。 [和风天气分钟级降水](https://dev.qweather.com/docs/api/minutely/minutely-precipitation/)
 - **任务栏组件**　[TrafficMonitor 1.86 Lite](https://github.com/zhongyang219/TrafficMonitor/releases/tag/V1.86) · [TrafficMonitor 许可](bridge/TrafficMonitor-LICENSE.txt) · [WeatherPro 1.5.1](https://github.com/Haojia521/TMP-WeatherPro/releases/tag/v1.5.1) · [WeatherPro 许可](bridge/WeatherPro-LICENSE.txt)

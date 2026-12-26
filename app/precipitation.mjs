@@ -1,3 +1,4 @@
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { coordinates, lookupCoordinates } from './location.mjs';
 import { qweatherChangedAt, qweatherConfig } from './qweather-settings.mjs';
 
@@ -56,6 +57,14 @@ const pending = new Map();
 async function downloadPrecipitation(location) {
   const credentials = await qweatherConfig();
   if (!credentials) return { configured: false };
+  const cache = new URL(`./forecast-${location.id}-precipitation.json`, import.meta.url);
+  const updated = Date.now();
+  const saved = await readFile(cache, 'utf8').then(JSON.parse).catch(() => null);
+  const position = [location.id, location.longitude, location.latitude].join(':');
+  if (saved?.position === position && saved.at >= qweatherChangedAt && saved.at <= updated &&
+      updated - saved.at < step && Array.isArray(saved.report?.minutely)) {
+    return saved;
+  }
   const point = coordinates(location.longitude, location.latitude) ??
     await lookupCoordinates(location, credentials).catch(() => null);
   if (!point) return { needsCoordinates: true };
@@ -66,7 +75,15 @@ async function downloadPrecipitation(location) {
     signal: AbortSignal.timeout(5000),
   });
   if (!response.ok) throw new Error('和风天气分钟预报请求失败');
-  return { report: await response.json() };
+  const report = await response.json();
+  const at = Date.now();
+  precipitationWindows(report, at);
+  const item = { position, at, report: { code: report.code, updateTime: report.updateTime, minutely: report.minutely } };
+  const temporary = new URL(`${cache.href}.${process.pid}.${at}.tmp`);
+  await writeFile(temporary, JSON.stringify(item))
+    .then(() => rename(temporary, cache))
+    .catch(() => rm(temporary, { force: true }).catch(() => {}));
+  return item;
 }
 
 export async function getPrecipitation(location) {
@@ -76,7 +93,7 @@ export async function getPrecipitation(location) {
     if (!pending.has(key)) {
       pending.set(key, downloadPrecipitation(location)
         .then(result => {
-          const next = { ...result, at: Date.now() };
+          const next = { at: Date.now(), ...result };
           cached.set(key, next);
           return next;
         })
