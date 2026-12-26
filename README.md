@@ -52,7 +52,7 @@
 3. 在控制台打开「设置」，复制 **API Host**。请使用控制台显示的完整专属域名。 [API Host 文档](https://dev.qweather.com/docs/configuration/api-host/)
 4. 回到天气小窗，分别填入 **API Host** 和 **API Key**，点击「验证并保存」。如果输入框提示「已保存，输入新密钥可更换」，可直接使用已保存的配置。
 
-如果验证失败，请核对 API Host 和 API Key 是否来自同一开发者账号。若设置过 API 限制，请确认已允许逐小时预报和分钟级降水。需要为所选城市匹配经纬度时，也要允许城市查询。 [凭据安全限制](https://dev.qweather.com/docs/configuration/project-and-key/)
+如果验证失败，请核对 API Host 和 API Key 是否来自同一开发者账号。若设置过 API 限制，请确认已允许逐小时预报（天气预报 v1）和分钟级降水。需要为所选城市匹配经纬度时，也要允许城市查询。 [凭据安全限制](https://dev.qweather.com/docs/configuration/project-and-key/)
 
 小窗打开时查询分钟级降水，开启期间每 5 分钟更新。提醒脚本每小时查询，检查未来 5 小时的天气现象和降水概率，遇到新一轮降水或强度升级时提醒。分钟级开始和停止提示采用独立去重。
 
@@ -71,6 +71,6 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bridge\Build.ps1 -ZigP
 ## 数据与组件
 
 - **天气位置**　实时天气、逐小时和日预报均按所选位置查询中国天气网。再次打开时先显示本地缓存，再分别更新各区。 [中国天气网](https://www.weather.com.cn/)
-- **逐小时补齐**　中国天气网缺失的时段会使用和风天气对应整点的预报，并标明来源。若仍缺失，可使用同一位置、同一整点的近期缓存。 [和风天气逐小时预报](https://dev.qweather.com/docs/api/weather/weather-hourly-forecast/)
+- **逐小时补齐**　中国天气网缺失的时段会使用和风天气 v1 对应整点的预报，并标明来源。若仍缺失，可使用同一位置、同一整点的近期缓存。 [和风天气逐小时预报](https://dev.qweather.com/docs/api/weather/weather-hourly-forecast/)
 - **分钟级降水**　使用和风天气未来 2 小时、每 5 分钟一档的预报。界面上的起止时间为预测值。 [和风天气分钟级降水](https://dev.qweather.com/docs/api/minutely/minutely-precipitation/)
 - **任务栏组件**　[TrafficMonitor 1.86 Lite](https://github.com/zhongyang219/TrafficMonitor/releases/tag/V1.86) · [TrafficMonitor 许可](bridge/TrafficMonitor-LICENSE.txt) · [WeatherPro 1.5.1](https://github.com/Haojia521/TMP-WeatherPro/releases/tag/v1.5.1) · [WeatherPro 许可](bridge/WeatherPro-LICENSE.txt)

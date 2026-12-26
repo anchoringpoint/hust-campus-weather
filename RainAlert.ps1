@@ -92,7 +92,7 @@ function Get-Weather([string]$ApiHost, [string]$Route, [string]$ApiKey, [string]
         if ($LASTEXITCODE -ne 0) { throw "curl 退出码 $LASTEXITCODE" }
         if ($httpStatus -ne '200') { throw "HTTP $httpStatus" }
         $body = [IO.File]::ReadAllText($responsePath, $utf8) | ConvertFrom-Json
-        if ([string]$body.code -ne '200') { throw "和风天气返回状态 $($body.code)" }
+        if ($Route -notlike '/weather/v1/hourly/*' -and [string]$body.code -ne '200') { throw "和风天气返回状态 $($body.code)" }
         return $body
     } finally {
         [IO.File]::Delete($responsePath)
@@ -100,17 +100,17 @@ function Get-Weather([string]$ApiHost, [string]$Route, [string]$ApiKey, [string]
 }
 
 function Update-Hourly($Forecast, [System.Collections.IDictionary]$State, [DateTimeOffset]$Now) {
-    $rows = @($Forecast.hourly | Select-Object -First 5)
+    $rows = @($Forecast.hours | Select-Object -First 5)
     if ($rows.Count -ne 5) { throw '逐小时预报不足五条' }
     $hits = @(
         foreach ($row in $rows) {
-            $time = Convert-Time $row.fxTime
-            if ($null -eq $time -or [string]::IsNullOrWhiteSpace($row.text)) { throw '逐小时预报缺少时间或天气' }
-            $probability = 0
-            $valid = [int]::TryParse($row.pop, [ref]$probability) -and $probability -ge 0 -and $probability -le 100
-            if ($row.text -match '雨|雪|冰|雹' -or ($valid -and $probability -ge 40)) {
-                $percent = if ($valid) { "$probability%" } else { '概率未知' }
-                [pscustomobject]@{ Time = $time; Text = $row.text; Probability = $percent }
+            $time = Convert-Time $row.forecastTime
+            if ($null -eq $time -or [string]::IsNullOrWhiteSpace($row.condition.text)) { throw '逐小时预报缺少时间或天气' }
+            $probability = $row.precipitation.probability
+            $valid = $probability -is [ValueType] -and $probability -isnot [bool] -and $probability -ge 0 -and $probability -le 1
+            if ($row.condition.text -match '雨|雪|冰|雹' -or ($valid -and $probability -ge 0.4)) {
+                $percent = if ($valid) { "$([Math]::Round(100 * $probability, 2))%" } else { '概率未知' }
+                [pscustomobject]@{ Time = $time; Text = $row.condition.text; Probability = $percent }
             }
         }
     )
@@ -229,7 +229,7 @@ function Get-TestForecast([string]$Scenario, [DateTimeOffset]$Now) {
             if ($Scenario -in 'Rain', 'RainShift', 'Severe' -and $step -eq 3) { $text, $pop = '阴', '40' }
             if ($Scenario -eq 'RainShift' -and $step -eq 4) { $text, $pop = '小雪', '60' }
             if ($Scenario -eq 'Severe' -and $step -eq 2) { $text, $pop = '冻雨', '80' }
-            [pscustomobject]@{ fxTime = $hour.AddHours($step).ToString('o'); text = $text; pop = $pop }
+            [pscustomobject]@{ forecastTime = $hour.AddHours($step).ToString('o'); condition = @{text = $text}; precipitation = @{probability = [double]$pop / 100} }
         }
     )
     $origin = $hour.AddMinutes(5 * [Math]::Floor($Now.Minute / 5))
@@ -241,7 +241,7 @@ function Get-TestForecast([string]$Scenario, [DateTimeOffset]$Now) {
         }
     )
     $summary = switch ($Scenario) { Minute { '35分钟后开始下小雨' } MinuteEnding { '80分钟后雨就停了' } default { '未来两小时无降水' } }
-    return @(@{ hourly = $hourly }, @{ minutely = $minutely; summary = $summary })
+    return @(@{ hours = $hourly }, @{ minutely = $minutely; summary = $summary })
 }
 
 function Save-ObservedCondition {
@@ -311,7 +311,8 @@ try {
             if (!$point) { throw '当前城市缺少坐标，请在天气小窗补充经纬度' }
         }
         $query = "location=$point&lang=zh"
-        try { $hourlyData = Get-Weather $apiHost '/v7/weather/24h' $key $query }
+        $lon, $lat = $point.Split(',')
+        try { $hourlyData = Get-Weather $apiHost "/weather/v1/hourly/$lat/$lon" $key 'hours=5&localTime=true&lang=zh' }
         catch { $problems.Add("逐小时预报：$($_.Exception.Message)") }
         try { $minuteData = Get-Weather $apiHost '/v7/minutely/5m' $key $query }
         catch { $problems.Add("分钟预报：$($_.Exception.Message)") }

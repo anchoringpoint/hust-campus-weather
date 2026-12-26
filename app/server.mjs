@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { getPrecipitation } from './precipitation.mjs';
 import { addRecordedConditions, saveCondition } from './observations.mjs';
 import { coordinates, lookupCoordinates, readLocation, saveLocation, searchLocations } from './location.mjs';
-import { alertAction, qweatherChangedAt, qweatherConfig, qweatherSettingsStatus, saveQweatherSettings } from './qweather-settings.mjs';
+import { alertAction, hourlyForecast, qweatherChangedAt, qweatherConfig, qweatherSettingsStatus, saveQweatherSettings } from './qweather-settings.mjs';
 
 const directory = dirname(fileURLToPath(import.meta.url));
 const address = '127.0.0.1';
@@ -69,35 +69,12 @@ const nextHour = now => Math.ceil(now / hourMs) * hourMs;
 const forecastHours = (now, rows = []) => hourSlots(nextHour(now), rows);
 const observedHours = (now, rows = []) => hourSlots(nextHour(now) - 24 * hourMs, rows);
 
-function weatherCode(text) {
-  const shapes = [
-    [/冻雨/, '19'], [/雨夹雪/, '06'], [/冰雹/, '05'], [/雷/, '04'],
-    [/暴雪/, '17'], [/雪/, '14'], [/暴雨/, '10'], [/雨/, '07'],
-    [/多云|少云|晴间/, '01'], [/阴/, '02'], [/晴/, '00'], [/雾/, '18'],
-    [/霾|尘|沙/, '53'],
-  ];
-  return shapes.find(([pattern]) => pattern.test(text))?.[1] ?? '99';
-}
-
 async function qweatherHours(location) {
   const credentials = await qweatherConfig();
   if (!credentials) return [];
   const point = coordinates(location.longitude, location.latitude) ?? await lookupCoordinates(location, credentials);
   if (!point) return [];
-  const endpoint = new URL('/v7/weather/24h', `https://${credentials.apiHost}`);
-  endpoint.search = new URLSearchParams({ location: `${point.longitude},${point.latitude}`, lang: 'zh' });
-  const response = await fetch(endpoint, {
-    headers: { 'X-QW-Api-Key': credentials.apiKey }, redirect: 'error', signal: AbortSignal.timeout(3000),
-  });
-  if (!response.ok) return [];
-  const report = await response.json();
-  if (String(report?.code) !== '200' || !Array.isArray(report.hourly)) return [];
-  return report.hourly.filter(row => /^-?\d+(?:\.\d+)?$/.test(row.temp) && typeof row.text === 'string')
-    .map(row => ({
-      time: Date.parse(row.fxTime), temp: Number(row.temp), weather: row.text, code: weatherCode(row.text),
-      humidity: /^\d{1,3}$/.test(row.humidity) && Number(row.humidity) <= 100 ? Number(row.humidity) : null,
-      source: '和风天气', night: /^15\d$/.test(row.icon) ? true : undefined,
-    }));
+  return hourlyForecast(credentials, point, 24, 3000);
 }
 
 function parseHours(html, now) {

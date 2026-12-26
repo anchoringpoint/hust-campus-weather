@@ -45,19 +45,40 @@ function writeSettings(credentials) {
   });
 }
 
-async function validateCredentials(apiHost, apiKey) {
-  const query = new URLSearchParams({ location: '101010100', lang: 'zh' });
-  const response = await fetch(`https://${apiHost}/v7/weather/24h?${query}`, {
-    headers: { 'X-QW-Api-Key': apiKey }, redirect: 'error', signal: AbortSignal.timeout(7000),
+function weatherCode(text) {
+  const shapes = [
+    [/冻雨/, '19'], [/雨夹雪/, '06'], [/冰雹/, '05'], [/雷/, '04'],
+    [/暴雪/, '17'], [/雪/, '14'], [/暴雨/, '10'], [/雨/, '07'],
+    [/多云|少云|晴间/, '01'], [/阴/, '02'], [/晴/, '00'], [/雾/, '18'],
+    [/霾|尘|沙/, '53'],
+  ];
+  return shapes.find(([pattern]) => pattern.test(text))?.[1] ?? '99';
+}
+
+export async function hourlyForecast(credentials, point, hours, timeout) {
+  const url = new URL(`/weather/v1/hourly/${point.latitude}/${point.longitude}`, `https://${credentials.apiHost}`);
+  url.search = new URLSearchParams({ hours, lang: 'zh', localTime: 'true' });
+  const response = await fetch(url, {
+    headers: { 'X-QW-Api-Key': credentials.apiKey }, redirect: 'error', signal: AbortSignal.timeout(timeout),
   }).catch(() => null);
   if (!response) throw new Error('连接和风天气超时或失败，请核对 API Host 和网络连接');
   const report = await response.json().catch(() => null);
-  const status = Number(report?.error?.status ?? report?.code ?? response.status);
+  const status = Number(report?.error?.status ?? response.status);
   if ([401, 403].includes(status)) throw new Error('和风天气拒绝访问，请核对 API Host、API Key 和项目权限');
   if (response.status === 429 || status === 429) throw new Error('和风天气请求达到额度上限，请稍后重试');
-  if (!response.ok || status !== 200 || !report?.hourly?.length) {
+  const rows = Array.isArray(report?.hours) ? report.hours : [];
+  const forecast = rows.filter(row => Number.isFinite(row?.temperature?.value) &&
+    Number.isFinite(Date.parse(row.forecastTime)) && typeof row.condition?.text === 'string' && row.condition.text.trim())
+    .map(row => ({
+      time: Date.parse(row.forecastTime), temp: Math.round(row.temperature.value * 10) / 10,
+      weather: row.condition.text, code: weatherCode(row.condition.text),
+      humidity: Number.isFinite(row.humidity) && row.humidity >= 0 && row.humidity <= 1 ? Math.round(row.humidity * 100) : null,
+      source: '和风天气', night: /^15\d$/.test(row.condition.code) ? true : undefined,
+    }));
+  if (!response.ok || status !== 200 || !forecast.length) {
     throw new Error('和风天气未返回可用的逐小时预报，请检查项目权限后重试');
   }
+  return forecast;
 }
 
 export async function saveQweatherSettings(input) {
@@ -69,7 +90,7 @@ export async function saveQweatherSettings(input) {
   if (saving) throw new Error('正在验证配置，请稍候');
   saving = true;
   try {
-    await validateCredentials(apiHost, apiKey);
+    await hourlyForecast({ apiHost, apiKey }, { latitude: '39.92', longitude: '116.41' }, 1, 7000);
     await writeSettings({ apiHost, apiKey });
     qweatherChangedAt = Date.now();
     return { apiHost, configured: true };
